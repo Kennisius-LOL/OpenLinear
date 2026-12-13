@@ -1,0 +1,30 @@
+{
+  "name": "openlinear",
+  "private": true,
+  "version": "0.0.0",
+  "type": "module",
+  "scripts": {
+    "dev": "node dev.mjs",
+    "dev:vite": "vite",
+    "build": "tsc -b && vite build",
+    "build:exe": "node build-exe.mjs",
+    "lint": "oxlint",
+    "preview": "vite preview"
+  },
+  "dependencies": {
+    "lucide-react": "^1.91.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.6",
+    "@types/react": "^19.3.0",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.3.0",
+    "esbuild": "^0.28.2",
+    "oxlint": "^1.94.0",
+    "postject": "^1.0.0-alpha.6",
+    "typescript": "~7.0.2",
+    "vite": "^8.4.0"
+  }
+}
