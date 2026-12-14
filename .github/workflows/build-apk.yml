@@ -40,7 +40,7 @@ jobs:
         run: |
           mkdir -p ~/.android
           if [ -n "$SIGNING_KEYSTORE_BASE64" ]; then
-            printf '%s' "$SIGNING_KEYSTORE_BASE64" | base64 -d > ~/.android/debug.keystore
+            printf '%s' "$SIGNING_KEYSTORE_BASE64" | tr -d '\r\n ' | base64 -d > ~/.android/debug.keystore
             echo "from_secret=true" >> "$GITHUB_OUTPUT"
           else
             echo "from_secret=false" >> "$GITHUB_OUTPUT"
