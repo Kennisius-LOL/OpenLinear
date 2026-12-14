@@ -65,6 +65,11 @@ export function getDescendantIds(issues: Issue[], rootId: string): Set<string> {
   return result;
 }
 
+export function addDaysIso(dateStr: string, days: number): string {
+  const base = dateStr ? new Date(`${dateStr}T00:00:00Z`) : new Date();
+  return new Date(base.getTime() + days * 86400_000).toISOString().slice(0, 10);
+}
+
 export function formatRelativeTime(iso: string): string {
   const ms = Date.parse(iso);
   if (Number.isNaN(ms)) return iso;

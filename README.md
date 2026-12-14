@@ -1,32 +1,16 @@
-# React + TypeScript + Vite
+# openLinear
 
-This template provides a minimal setup to get React working in Vite with HMR and some Oxlint rules.
+Local-first, keyboard-driven Linear alternative for solo developers. Runs as a standalone Windows `.exe` (`data/openlinear.json`) and an offline Android APK (`localStorage`) with GitHub CLI and Secret Gist sync.
 
-Currently, two official plugins are available:
+## Commands
 
-- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react) uses [Oxc](https://oxc.rs)
-- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react-swc) uses [SWC](https://swc.rs/)
-
-## React Compiler
-
-The React Compiler is not enabled on this template because of its impact on dev & build performances. To add it, see [this documentation](https://react.dev/learn/react-compiler/installation).
-
-## Expanding the Oxlint configuration
-
-If you are developing a production application, we recommend enabling type-aware lint rules by installing `tsrs` and editing `.oxlintrc.json`:
-
-```json
-{
-  "$schema": "./node_modules/oxlint/configuration_schema.json",
-  "plugins": ["react", "typescript", "oxc"],
-  "options": {
-    "typeAware": true
-  },
-  "rules": {
-    "react/rules-of-hooks": "error",
-    "react/only-export-components": ["warn", { "allowConstantExport": true }]
-  }
-}
+```bash
+npm run dev        # Start local API server (4177) + Vite dev server
+npm run build      # Typecheck (tsc -b) + production bundle (dist/)
+npm run build:exe  # Package standalone Windows GUI OpenLinear.exe
+npm test           # Run Node unit tests (tests/*.test.mjs)
 ```
 
-See the [Oxlint rules documentation](https://oxc.rs/docs/guide/usage/linter/rules) for the full list of rules and categories.
+## Android APK & OTA Updates
+
+Pushing to `main` triggers `.github/workflows/build-apk.yml`, which builds `dist/`, signs the APK with `SIGNING_KEYSTORE_BASE64`, verifies the certificate fingerprint, and publishes a new GitHub Release. Installed APKs check `/releases/latest` automatically and update in place.

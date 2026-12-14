@@ -28,31 +28,13 @@ import {
   CreateIssueModal,
   CreateProjectModal,
   ImportReposModal,
-  PROJECT_COLORS,
   SyncModal,
 } from './components/Modals';
-import {
-  connectLifecycleStream,
-  fetchGitHubStatus,
-  importGitHubIssues,
-  loadState,
-  mergeStates,
-  normalizeState,
-  saveState,
-  saveSyncConfig,
-  syncWithGist,
-  type GitHubRepoSummary,
-  type GitHubStatus,
-  type SyncConfig,
-} from './store';
 import {
   EMPTY_FILTERS,
   PRIORITY_META,
   STATUS_META,
   hasActiveFilters,
-  type ActivityEntry,
-  type AppState,
-  type Cycle,
   type FilterCriteria,
   type Issue,
   type IssuePriority,
@@ -61,7 +43,8 @@ import {
   type SavedView,
   type ViewMode,
 } from './types';
-import { copyToClipboard, nextIssueId, toBranchName } from './utils/git';
+import { useWorkspace } from './useWorkspace';
+import { copyToClipboard, toBranchName } from './utils/git';
 
 interface UpdateStatusPayload {
   state: 'available' | 'downloading' | 'permission' | 'ready' | 'uptodate' | 'busy' | 'error';
@@ -100,29 +83,7 @@ const PRIORITY_RANK: Record<IssuePriority, number> = {
   none: 4,
 };
 
-function makeActivity(message: string): ActivityEntry {
-  return {
-    id: `act-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
-    message,
-    createdAt: new Date().toISOString(),
-  };
-}
-
-function addDaysIso(dateStr: string, days: number): string {
-  const base = dateStr ? new Date(`${dateStr}T00:00:00Z`) : new Date();
-  return new Date(base.getTime() + days * 86400_000).toISOString().slice(0, 10);
-}
-
 export function App() {
-  const [state, setState] = useState<AppState>({
-    projects: [],
-    issues: [],
-    cycles: [],
-    savedViews: [],
-  });
-  const [loaded, setLoaded] = useState(false);
-  const [syncedToDisk, setSyncedToDisk] = useState(false);
-
   const [scope, setScope] = useState<FilterScope>('all');
   const [viewMode, setViewMode] = useState<ViewMode>('list');
   const [search, setSearch] = useState('');
@@ -139,9 +100,6 @@ export function App() {
   const [showSyncModal, setShowSyncModal] = useState(false);
   const [showPalette, setShowPalette] = useState(false);
   const [dragOverCol, setDragOverCol] = useState<IssueStatus | null>(null);
-  const [syncingGh, setSyncingGh] = useState(false);
-  const [syncingGist, setSyncingGist] = useState(false);
-  const [ghStatus, setGhStatus] = useState<GitHubStatus>({ available: false, authenticated: false });
   const [appVersion] = useState<string | null>(() => window.AndroidUpdater?.getAppVersion() ?? null);
   const [updateInfo, setUpdateInfo] = useState<UpdateStatusPayload | null>(null);
   const [toast, setToast] = useState<string | null>(null);
@@ -156,19 +114,19 @@ export function App() {
     toastTimerRef.current = window.setTimeout(() => setToast(null), 3200);
   }, []);
 
-  useEffect(() => {
-    const disconnect = connectLifecycleStream();
-    loadState().then(({ state: initial, syncedToDisk: synced }) => {
-      setState(initial);
-      setSyncedToDisk(synced);
-      setLoaded(true);
-    });
-    fetchGitHubStatus().then(setGhStatus);
+  const ws = useWorkspace(notify, Boolean(appVersion));
+  const { state, syncedToDisk, syncingGh, syncingGist, ghStatus, recordUpdateIssue } = ws;
 
+  useEffect(() => {
     let otaTimer: number | null = null;
     if (window.AndroidUpdater) {
       window.__onUpdateStatus = (payload) => {
-        if (payload.state === 'available' || payload.state === 'downloading' || payload.state === 'permission' || payload.state === 'ready') {
+        if (
+          payload.state === 'available' ||
+          payload.state === 'downloading' ||
+          payload.state === 'permission' ||
+          payload.state === 'ready'
+        ) {
           setUpdateInfo(payload);
         } else if (payload.state === 'uptodate') {
           setUpdateInfo(null);
@@ -183,9 +141,7 @@ export function App() {
         window.AndroidUpdater?.checkForUpdate(true);
       }, 1500);
     }
-
     return () => {
-      disconnect();
       if (otaTimer) window.clearTimeout(otaTimer);
       if (window.__onUpdateStatus) delete window.__onUpdateStatus;
       if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
@@ -225,49 +181,6 @@ export function App() {
     activeIssueId,
     scope,
   ]);
-
-  const handleImportFileChange = useCallback(
-    async (e: React.ChangeEvent<HTMLInputElement>) => {
-      const file = e.target.files?.[0];
-      e.target.value = '';
-      if (!file) return;
-      try {
-        const text = await file.text();
-        const parsed = normalizeState(JSON.parse(text) as Partial<AppState>);
-        setState((prev) => mergeStates(prev, parsed));
-        setShowSyncModal(false);
-        notify(`Imported & merged ${parsed.issues.length} issue(s)`);
-      } catch (err) {
-        notify(err instanceof Error ? err.message : 'Invalid JSON backup file');
-      }
-    },
-    [notify]
-  );
-
-  const handleSyncGist = useCallback(
-    async (cfg: SyncConfig) => {
-      setSyncingGist(true);
-      try {
-        const { merged, gistId } = await syncWithGist(state, cfg, !appVersion);
-        saveSyncConfig({ ...cfg, gistId });
-        setState(merged);
-        notify(`Synced with Gist ${gistId.slice(0, 8)}...`);
-      } catch (err) {
-        notify(err instanceof Error ? err.message : 'Gist sync failed');
-      } finally {
-        setSyncingGist(false);
-      }
-    },
-    [state, appVersion, notify]
-  );
-
-  useEffect(() => {
-    if (!loaded) return;
-    const timer = setTimeout(() => {
-      saveState(state).then((ok) => setSyncedToDisk(ok));
-    }, 150);
-    return () => clearTimeout(timer);
-  }, [state, loaded]);
 
   const projectMap = useMemo(() => {
     const map = new Map<string, Project>();
@@ -349,9 +262,7 @@ export function App() {
   }, [state.issues, currentProject, activeCycle]);
 
   const focusIssue = useMemo(() => {
-    const candidates = state.issues.filter(
-      (i) => i.status !== 'done' && i.status !== 'canceled'
-    );
+    const candidates = state.issues.filter((i) => i.status !== 'done' && i.status !== 'canceled');
     if (candidates.length === 0) return null;
     return [...candidates].sort((a, b) => {
       const aInProg = a.status === 'in_progress' ? 0 : 1;
@@ -395,35 +306,12 @@ export function App() {
     });
   }, [state.issues, scope, search, filters]);
 
-  const groupedByStatus = useMemo(() => {
+  const flatVisibleIds = useMemo(() => {
     const statuses: IssueStatus[] = ['in_progress', 'todo', 'backlog', 'done', 'canceled'];
-    return statuses.map((status) => ({
-      status,
-      items: filteredIssues.filter((i) => i.status === status),
-    }));
+    return statuses.flatMap((status) =>
+      filteredIssues.filter((i) => i.status === status).map((i) => i.id)
+    );
   }, [filteredIssues]);
-
-  const flatVisibleIds = useMemo(
-    () => groupedByStatus.flatMap((g) => g.items.map((i) => i.id)),
-    [groupedByStatus]
-  );
-
-  const recordUpdateIssue = useCallback(
-    (id: string, patch: Partial<Issue>, activityMsg?: string) => {
-      const now = new Date().toISOString();
-      setState((prev) => ({
-        ...prev,
-        issues: prev.issues.map((i) => {
-          if (i.id !== id) return i;
-          const nextActivity = activityMsg
-            ? [...i.activity, makeActivity(activityMsg)]
-            : i.activity;
-          return { ...i, ...patch, activity: nextActivity, updatedAt: now };
-        }),
-      }));
-    },
-    []
-  );
 
   const handleCopyBranch = useCallback(
     async (issue: Issue, withCheckout = false) => {
@@ -435,24 +323,16 @@ export function App() {
     [notify]
   );
 
-  const handleExportJson = useCallback(() => {
-    const filename = `openlinear-backup-${new Date().toISOString().slice(0, 10)}.json`;
-    const json = JSON.stringify(state, null, 2);
-    if (window.AndroidBridge?.saveFile) {
-      window.AndroidBridge.saveFile(filename, 'application/json', json);
-      return;
-    }
-    const blob = new Blob([json], { type: 'application/json' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = filename;
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-    URL.revokeObjectURL(url);
-    notify(`Exported ${filename}`);
-  }, [state, notify]);
+  const handleImportFileChange = useCallback(
+    async (e: React.ChangeEvent<HTMLInputElement>) => {
+      const file = e.target.files?.[0];
+      e.target.value = '';
+      if (!file) return;
+      const ok = ws.importJsonText(await file.text());
+      if (ok) setShowSyncModal(false);
+    },
+    [ws]
+  );
 
   useEffect(() => {
     function onKeyDown(e: KeyboardEvent) {
@@ -471,10 +351,12 @@ export function App() {
       }
 
       if (e.key === 'Escape') {
-        if (showCreateIssue || showProjectModal || showPalette) {
+        if (showCreateIssue || showProjectModal || showImportRepos || showSyncModal || showPalette) {
           setShowCreateIssue(false);
           setShowProjectModal(false);
           setEditingProject(null);
+          setShowImportRepos(false);
+          setShowSyncModal(false);
           setShowPalette(false);
           return;
         }
@@ -485,7 +367,9 @@ export function App() {
         return;
       }
 
-      if (isTyping || showCreateIssue || showProjectModal || showPalette) return;
+      if (isTyping || showCreateIssue || showProjectModal || showImportRepos || showSyncModal || showPalette) {
+        return;
+      }
 
       if (e.key.toLowerCase() === 'c') {
         e.preventDefault();
@@ -536,392 +420,11 @@ export function App() {
     scope,
     showCreateIssue,
     showProjectModal,
+    showImportRepos,
+    showSyncModal,
     showPalette,
     recordUpdateIssue,
   ]);
-
-  function createIssue(input: {
-    title: string;
-    description: string;
-    status: IssueStatus;
-    priority: IssuePriority;
-    projectId: string;
-    cycleId: string | null;
-    parentId: string | null;
-    labels: string[];
-  }) {
-    const project = projectMap.get(input.projectId) ?? state.projects[0];
-    const now = new Date().toISOString();
-    const newIssue: Issue = {
-      id: nextIssueId(state.issues, project?.key ?? 'LIN'),
-      title: input.title.trim(),
-      description: input.description.trim(),
-      status: input.status,
-      priority: input.priority,
-      projectId: project?.id ?? 'proj-1',
-      labels: input.labels,
-      parentId: input.parentId,
-      cycleId: input.cycleId,
-      comments: [],
-      activity: [makeActivity('Created issue')],
-      githubRef: null,
-      createdAt: now,
-      updatedAt: now,
-    };
-    setState((prev) => ({ ...prev, issues: [newIssue, ...prev.issues] }));
-    setSelectedId(newIssue.id);
-    setShowCreateIssue(false);
-    setCreateCycleOverride(null);
-  }
-
-  function createSubIssue(parent: Issue, title: string) {
-    const project = projectMap.get(parent.projectId) ?? state.projects[0];
-    const now = new Date().toISOString();
-    const child: Issue = {
-      id: nextIssueId(state.issues, project?.key ?? 'LIN'),
-      title,
-      description: '',
-      status: 'todo',
-      priority: 'medium',
-      projectId: parent.projectId,
-      labels: [],
-      parentId: parent.id,
-      cycleId: parent.cycleId,
-      comments: [],
-      activity: [makeActivity(`Created as sub-issue of ${parent.id}`)],
-      githubRef: null,
-      createdAt: now,
-      updatedAt: now,
-    };
-    setState((prev) => ({
-      ...prev,
-      issues: prev.issues
-        .map((i) =>
-          i.id === parent.id
-            ? { ...i, activity: [...i.activity, makeActivity(`Added sub-issue ${child.id}`)], updatedAt: now }
-            : i
-        )
-        .concat(child),
-    }));
-  }
-
-  function deleteIssue(id: string) {
-    setState((prev) => ({
-      ...prev,
-      issues: prev.issues
-        .filter((i) => i.id !== id)
-        .map((i) => (i.parentId === id ? { ...i, parentId: null } : i)),
-    }));
-    if (selectedId === id) setSelectedId(null);
-    if (activeIssueId === id) setActiveIssueId(null);
-  }
-
-  function addComment(issueId: string, body: string) {
-    const now = new Date().toISOString();
-    setState((prev) => ({
-      ...prev,
-      issues: prev.issues.map((i) =>
-        i.id === issueId
-          ? {
-              ...i,
-              comments: [
-                ...i.comments,
-                { id: `cmt-${Date.now()}`, body, createdAt: now, author: 'You' },
-              ],
-              updatedAt: now,
-            }
-          : i
-      ),
-    }));
-  }
-
-  function deleteComment(issueId: string, commentId: string) {
-    const now = new Date().toISOString();
-    setState((prev) => ({
-      ...prev,
-      issues: prev.issues.map((i) =>
-        i.id === issueId
-          ? {
-              ...i,
-              comments: i.comments.filter((c) => c.id !== commentId),
-              updatedAt: now,
-            }
-          : i
-      ),
-    }));
-  }
-
-  function saveProject(input: {
-    name: string;
-    key: string;
-    color: string;
-    githubRepo?: string;
-  }) {
-    if (editingProject) {
-      setState((prev) => ({
-        ...prev,
-        projects: prev.projects.map((p) =>
-          p.id === editingProject.id ? { ...p, ...input } : p
-        ),
-      }));
-      notify(`Updated ${input.name}`);
-    } else {
-      const newProj: Project = {
-        id: `proj-${Date.now()}`,
-        ...input,
-      };
-      setState((prev) => ({ ...prev, projects: [...prev.projects, newProj] }));
-      setScope(newProj.id);
-      setActiveIssueId(null);
-      notify(`Created project ${input.name}`);
-    }
-    setShowProjectModal(false);
-    setEditingProject(null);
-  }
-
-  async function handleSyncGitHubProject(project: Project) {
-    if (!project.githubRepo) return;
-    setSyncingGh(true);
-    try {
-      const remoteIssues = await importGitHubIssues(project.githubRepo);
-      let importedCount = 0;
-      const now = new Date().toISOString();
-      setState((prev) => {
-        const existingNumbers = new Set(
-          prev.issues
-            .filter((i) => i.githubRef?.repo === project.githubRepo)
-            .map((i) => i.githubRef!.number)
-        );
-        const added: Issue[] = [];
-        let workingIssues = [...prev.issues];
-        for (const remote of remoteIssues) {
-          if (existingNumbers.has(remote.number)) continue;
-          const newId = nextIssueId(workingIssues, project.key);
-          const created: Issue = {
-            id: newId,
-            title: remote.title,
-            description: remote.body,
-            status: 'todo',
-            priority: 'medium',
-            projectId: project.id,
-            labels: remote.labels.map((l) => l.toLowerCase()),
-            parentId: null,
-            cycleId: null,
-            comments: [],
-            activity: [makeActivity(`Imported from ${project.githubRepo}#${remote.number}`)],
-            githubRef: {
-              repo: project.githubRepo!,
-              number: remote.number,
-              url: remote.url,
-              state: remote.state,
-            },
-            createdAt: now,
-            updatedAt: now,
-          };
-          added.push(created);
-          workingIssues = [created, ...workingIssues];
-          importedCount += 1;
-        }
-        return added.length > 0 ? { ...prev, issues: [...added, ...prev.issues] } : prev;
-      });
-      notify(
-        importedCount > 0
-          ? `Imported ${importedCount} open issue(s) from ${project.githubRepo}`
-          : `Already up to date with ${project.githubRepo}`
-      );
-    } catch (err) {
-      notify(err instanceof Error ? err.message : 'GitHub sync failed');
-    } finally {
-      setSyncingGh(false);
-    }
-  }
-
-  async function handleSyncAllGitHub() {
-    const linked = state.projects.filter((p) => Boolean(p.githubRepo));
-    if (linked.length === 0) {
-      notify('No projects linked to GitHub yet');
-      return;
-    }
-    setSyncingGh(true);
-    let totalImported = 0;
-    const now = new Date().toISOString();
-    try {
-      const results = await Promise.all(
-        linked.map(async (proj) => ({
-          proj,
-          remoteIssues: await importGitHubIssues(proj.githubRepo!),
-        }))
-      );
-      setState((prev) => {
-        const existingKeys = new Set(
-          prev.issues
-            .filter((i) => i.githubRef)
-            .map((i) => `${i.githubRef!.repo}#${i.githubRef!.number}`)
-        );
-        const added: Issue[] = [];
-        let workingIssues = [...prev.issues];
-        for (const { proj, remoteIssues } of results) {
-          for (const remote of remoteIssues) {
-            const key = `${proj.githubRepo}#${remote.number}`;
-            if (existingKeys.has(key)) continue;
-            existingKeys.add(key);
-            const newId = nextIssueId(workingIssues, proj.key);
-            const created: Issue = {
-              id: newId,
-              title: remote.title,
-              description: remote.body,
-              status: 'todo',
-              priority: 'medium',
-              projectId: proj.id,
-              labels: remote.labels.map((l) => l.toLowerCase()),
-              parentId: null,
-              cycleId: null,
-              comments: [],
-              activity: [makeActivity(`Imported from ${proj.githubRepo}#${remote.number}`)],
-              githubRef: {
-                repo: proj.githubRepo!,
-                number: remote.number,
-                url: remote.url,
-                state: remote.state,
-              },
-              createdAt: now,
-              updatedAt: now,
-            };
-            added.push(created);
-            workingIssues = [created, ...workingIssues];
-            totalImported += 1;
-          }
-        }
-        return added.length > 0 ? { ...prev, issues: [...added, ...prev.issues] } : prev;
-      });
-      notify(
-        totalImported > 0
-          ? `Imported ${totalImported} open issue(s) across ${linked.length} repo(s)`
-          : `All ${linked.length} linked repo(s) already up to date`
-      );
-    } catch (err) {
-      notify(err instanceof Error ? err.message : 'GitHub sync failed');
-    } finally {
-      setSyncingGh(false);
-    }
-  }
-
-  function handleImportRepos(repos: GitHubRepoSummary[]) {
-    const existingKeys = new Set(state.projects.map((p) => p.key.toUpperCase()));
-    const newProjects: Project[] = repos.map((r, idx) => {
-      const repoName = r.nameWithOwner.split('/')[1] || r.nameWithOwner;
-      let baseKey =
-        repoName
-          .replace(/[^a-zA-Z0-9]/g, '')
-          .slice(0, 3)
-          .toUpperCase() || 'PRJ';
-      let key = baseKey;
-      let suffix = 2;
-      while (existingKeys.has(key)) {
-        key = `${baseKey.slice(0, 2)}${suffix++}`;
-      }
-      existingKeys.add(key);
-      return {
-        id: `proj-${Date.now()}-${idx}`,
-        name: repoName,
-        key,
-        color: PROJECT_COLORS[(state.projects.length + idx) % PROJECT_COLORS.length],
-        githubRepo: r.nameWithOwner,
-      };
-    });
-    setState((prev) => ({ ...prev, projects: [...prev.projects, ...newProjects] }));
-    setShowImportRepos(false);
-    notify(`Imported ${newProjects.length} GitHub repo(s) as projects`);
-  }
-
-  function createCycle(input: Omit<Cycle, 'id'>) {
-    const newCycle: Cycle = { id: `cycle-${Date.now()}`, ...input };
-    setState((prev) => ({
-      ...prev,
-      cycles: [
-        ...(input.status === 'active'
-          ? prev.cycles.map((c) =>
-              c.status === 'active' ? { ...c, status: 'completed' as const } : c
-            )
-          : prev.cycles),
-        newCycle,
-      ],
-    }));
-    notify(`Created ${newCycle.name}`);
-  }
-
-  function activateCycle(cycleId: string) {
-    setState((prev) => ({
-      ...prev,
-      cycles: prev.cycles.map((c) => {
-        if (c.id === cycleId) return { ...c, status: 'active' };
-        if (c.status === 'active') return { ...c, status: 'completed' };
-        return c;
-      }),
-    }));
-  }
-
-  function completeAndRollover(cycleId: string) {
-    const current = state.cycles.find((c) => c.id === cycleId);
-    if (!current) return;
-    const startMs = Date.parse(`${current.startDate}T00:00:00Z`);
-    const endMs = Date.parse(`${current.endDate}T00:00:00Z`);
-    const durationDays =
-      !Number.isNaN(startMs) && !Number.isNaN(endMs)
-        ? Math.max(7, Math.round((endMs - startMs) / 86400_000))
-        : 14;
-    const nextStart = addDaysIso(current.endDate, 1);
-    const nextEnd = addDaysIso(nextStart, durationDays);
-    const nextCycle: Cycle = {
-      id: `cycle-${Date.now()}`,
-      name: `Cycle ${state.cycles.length + 1}`,
-      startDate: nextStart,
-      endDate: nextEnd,
-      status: 'active',
-    };
-    const now = new Date().toISOString();
-    let rolledCount = 0;
-    setState((prev) => ({
-      ...prev,
-      cycles: [
-        ...prev.cycles.map((c) =>
-          c.id === cycleId ? { ...c, status: 'completed' as const } : c
-        ),
-        nextCycle,
-      ],
-      issues: prev.issues.map((i) => {
-        if (i.cycleId === cycleId && i.status !== 'done' && i.status !== 'canceled') {
-          rolledCount += 1;
-          return {
-            ...i,
-            cycleId: nextCycle.id,
-            activity: [...i.activity, makeActivity(`Rolled over to ${nextCycle.name}`)],
-            updatedAt: now,
-          };
-        }
-        return i;
-      }),
-    }));
-    notify(`Completed ${current.name} · rolled over ${rolledCount} issue(s) to ${nextCycle.name}`);
-  }
-
-  function deleteCycle(cycleId: string) {
-    setState((prev) => ({
-      ...prev,
-      cycles: prev.cycles.filter((c) => c.id !== cycleId),
-    }));
-  }
-
-  function saveCurrentView(name: string) {
-    const newView: SavedView = {
-      id: `view-${Date.now()}`,
-      name,
-      filters: { ...filters },
-      viewMode,
-    };
-    setState((prev) => ({ ...prev, savedViews: [...prev.savedViews, newView] }));
-    notify(`Saved view "${name}"`);
-  }
 
   function applySavedView(view: SavedView) {
     setScope('all');
@@ -929,13 +432,6 @@ export function App() {
     setFilters({ ...view.filters });
     setViewMode(view.viewMode);
     setShowFilters(true);
-  }
-
-  function deleteSavedView(viewId: string) {
-    setState((prev) => ({
-      ...prev,
-      savedViews: prev.savedViews.filter((v) => v.id !== viewId),
-    }));
   }
 
   const activeFilterCount =
@@ -969,9 +465,7 @@ export function App() {
               </div>
               <div style={{ minWidth: 0 }}>
                 <p className="brand-title">openLinear</p>
-                <p className="brand-subtitle">
-                  Solo · {activeCycle?.name ?? 'Local'}
-                </p>
+                <p className="brand-subtitle">Solo · {activeCycle?.name ?? 'Local'}</p>
               </div>
             </div>
             <button
@@ -1073,7 +567,7 @@ export function App() {
                     type="button"
                     className="nav-delete-btn"
                     title="Delete saved view"
-                    onClick={() => deleteSavedView(view.id)}
+                    onClick={() => ws.deleteSavedView(view.id)}
                   >
                     <Trash2 size={12} />
                   </button>
@@ -1152,7 +646,7 @@ export function App() {
                   onClick={() => window.AndroidUpdater?.checkForUpdate(false)}
                 >
                   <RefreshCw size={11} />
-                  <span>Check Update</span>
+                  <span>Update</span>
                 </button>
                 <button
                   type="button"
@@ -1167,67 +661,64 @@ export function App() {
             </div>
           ) : (
             <div className="sidebar-github-card">
-            <div className="sidebar-cycle-top">
-              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-                <span
-                  style={{
-                    width: 7,
-                    height: 7,
-                    borderRadius: '50%',
-                    background: ghStatus.authenticated ? '#45DFA4' : '#FFB68C',
-                  }}
-                />
-                <span className="brand-subtitle" style={{ color: 'var(--text-primary)' }}>
-                  {ghStatus.authenticated
-                    ? `@${ghStatus.account || 'github'}`
-                    : 'GitHub disconnected'}
+              <div className="sidebar-cycle-top">
+                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                  <span
+                    style={{
+                      width: 7,
+                      height: 7,
+                      borderRadius: '50%',
+                      background: ghStatus.authenticated ? '#45DFA4' : '#FFB68C',
+                    }}
+                  />
+                  <span className="brand-subtitle" style={{ color: 'var(--text-primary)' }}>
+                    {ghStatus.authenticated
+                      ? `@${ghStatus.account || 'github'}`
+                      : 'GitHub disconnected'}
+                  </span>
                 </span>
-              </span>
+              </div>
+              <div className="sidebar-github-actions">
+                <button
+                  type="button"
+                  className="btn btn-xs"
+                  style={{ flex: 1, justifyContent: 'center' }}
+                  disabled={!ghStatus.authenticated || syncingGh}
+                  onClick={() => ws.syncProjectsFromGitHub(state.projects)}
+                  title="Sync open issues across all linked GitHub projects"
+                >
+                  <RefreshCw size={11} className={syncingGh ? 'spin' : ''} />
+                  <span>{syncingGh ? 'Syncing' : 'Sync All'}</span>
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-xs"
+                  style={{ flex: 1, justifyContent: 'center' }}
+                  disabled={!ghStatus.authenticated}
+                  onClick={() => setShowImportRepos(true)}
+                  title="Import repositories from GitHub as projects"
+                >
+                  <Plus size={11} />
+                  <span>Repos</span>
+                </button>
+              </div>
             </div>
-            <div className="sidebar-github-actions">
-              <button
-                type="button"
-                className="btn btn-xs"
-                style={{ flex: 1, justifyContent: 'center' }}
-                disabled={!ghStatus.authenticated || syncingGh}
-                onClick={handleSyncAllGitHub}
-                title="Sync open issues across all linked GitHub projects"
-              >
-                <RefreshCw size={11} className={syncingGh ? 'spin' : ''} />
-                <span>{syncingGh ? 'Syncing' : 'Sync All'}</span>
-              </button>
-              <button
-                type="button"
-                className="btn btn-xs"
-                style={{ flex: 1, justifyContent: 'center' }}
-                disabled={!ghStatus.authenticated}
-                onClick={() => setShowImportRepos(true)}
-                title="Import repositories from GitHub as projects"
-              >
-                <Plus size={11} />
-                <span>Repos</span>
-              </button>
-            </div>
-          </div>
           )}
 
           <div className="sidebar-cycle-card">
-          <div className="sidebar-cycle-top">
-            <span className="sidebar-cycle-label">
-              {activeCycle ? activeCycle.name : 'Workspace'}
-            </span>
-            <span className="nav-count">
-              {telemetry.cycleDone}/{telemetry.cycleTotal}
-            </span>
+            <div className="sidebar-cycle-top">
+              <span className="sidebar-cycle-label">
+                {activeCycle ? activeCycle.name : 'Workspace'}
+              </span>
+              <span className="nav-count">
+                {telemetry.cycleDone}/{telemetry.cycleTotal}
+              </span>
+            </div>
+            <div className="sidebar-cycle-bar">
+              <div className="sidebar-cycle-fill" style={{ width: `${telemetry.cyclePct}%` }} />
+            </div>
+            <div className="sidebar-cycle-foot">{telemetry.cyclePct}% shipped</div>
           </div>
-          <div className="sidebar-cycle-bar">
-            <div
-              className="sidebar-cycle-fill"
-              style={{ width: `${telemetry.cyclePct}%` }}
-            />
-          </div>
-          <div className="sidebar-cycle-foot">{telemetry.cyclePct}% shipped</div>
-        </div>
         </div>
       </aside>
 
@@ -1290,6 +781,7 @@ export function App() {
               </div>
             </div>
           )}
+
           {activeIssue ? (
             <IssueDetailView
               issue={activeIssue}
@@ -1303,10 +795,14 @@ export function App() {
                 setActiveIssueId(id);
               }}
               onUpdateIssue={recordUpdateIssue}
-              onDeleteIssue={deleteIssue}
-              onCreateSubIssue={createSubIssue}
-              onAddComment={addComment}
-              onDeleteComment={deleteComment}
+              onDeleteIssue={(id) => {
+                ws.deleteIssue(id);
+                if (selectedId === id) setSelectedId(null);
+                if (activeIssueId === id) setActiveIssueId(null);
+              }}
+              onCreateSubIssue={ws.createSubIssue}
+              onAddComment={ws.addComment}
+              onDeleteComment={ws.deleteComment}
               onCopyBranch={handleCopyBranch}
               onNotify={notify}
             />
@@ -1315,10 +811,10 @@ export function App() {
               cycles={state.cycles}
               issues={state.issues}
               projects={state.projects}
-              onCreateCycle={createCycle}
-              onActivateCycle={activateCycle}
-              onCompleteAndRollover={completeAndRollover}
-              onDeleteCycle={deleteCycle}
+              onCreateCycle={ws.createCycle}
+              onActivateCycle={ws.activateCycle}
+              onCompleteAndRollover={ws.completeAndRollover}
+              onDeleteCycle={ws.deleteCycle}
               onSelectIssue={(id) => {
                 setSelectedId(id);
                 setActiveIssueId(id);
@@ -1344,7 +840,7 @@ export function App() {
                           type="button"
                           className="btn"
                           disabled={syncingGh}
-                          onClick={() => handleSyncGitHubProject(currentProject)}
+                          onClick={() => ws.syncProjectsFromGitHub([currentProject])}
                           title={`Import open issues from ${currentProject.githubRepo}`}
                         >
                           <RefreshCw size={15} className={syncingGh ? 'spin' : ''} />
@@ -1384,7 +880,7 @@ export function App() {
                         type="button"
                         className="btn"
                         disabled={syncingGh}
-                        onClick={handleSyncAllGitHub}
+                        onClick={() => ws.syncProjectsFromGitHub(state.projects)}
                         title="Sync open issues across all linked GitHub projects"
                       >
                         <RefreshCw size={15} className={syncingGh ? 'spin' : ''} />
@@ -1629,7 +1125,7 @@ export function App() {
                   cycles={state.cycles}
                   allLabels={allLabels}
                   onChange={setFilters}
-                  onSaveView={saveCurrentView}
+                  onSaveView={(name) => ws.saveCurrentView(name, filters, viewMode)}
                 />
               )}
 
@@ -1675,9 +1171,7 @@ export function App() {
                             {issue.githubRef && (
                               <span className="pill tabular-nums">#{issue.githubRef.number}</span>
                             )}
-                            {proj && (
-                              <span className="pill pill-indigo">{proj.name}</span>
-                            )}
+                            {proj && <span className="pill pill-indigo">{proj.name}</span>}
                             {issue.status === 'done' ? (
                               <span className="pill pill-emerald">Shipped</span>
                             ) : issue.priority === 'urgent' ? (
@@ -1793,7 +1287,12 @@ export function App() {
             setShowCreateIssue(false);
             setCreateCycleOverride(null);
           }}
-          onCreate={createIssue}
+          onCreate={(input) => {
+            const newId = ws.createIssue(input);
+            setSelectedId(newId);
+            setShowCreateIssue(false);
+            setCreateCycleOverride(null);
+          }}
         />
       )}
 
@@ -1804,7 +1303,15 @@ export function App() {
             setShowProjectModal(false);
             setEditingProject(null);
           }}
-          onSave={saveProject}
+          onSave={(input) => {
+            const createdId = ws.saveProject(editingProject, input);
+            if (createdId) {
+              setScope(createdId);
+              setActiveIssueId(null);
+            }
+            setShowProjectModal(false);
+            setEditingProject(null);
+          }}
         />
       )}
 
@@ -1814,7 +1321,10 @@ export function App() {
             .map((p) => p.githubRepo)
             .filter((r): r is string => Boolean(r))}
           onClose={() => setShowImportRepos(false)}
-          onImportRepos={handleImportRepos}
+          onImportRepos={(repos) => {
+            ws.importRepos(repos);
+            setShowImportRepos(false);
+          }}
         />
       )}
 
@@ -1823,9 +1333,9 @@ export function App() {
           useDesktopServer={!appVersion}
           syncing={syncingGist}
           onClose={() => setShowSyncModal(false)}
-          onSyncGist={handleSyncGist}
+          onSyncGist={ws.syncGist}
           onImportJson={() => importInputRef.current?.click()}
-          onExportJson={handleExportJson}
+          onExportJson={ws.exportJson}
         />
       )}
 
@@ -1848,7 +1358,7 @@ export function App() {
           }}
           onOpenImportRepos={() => setShowImportRepos(true)}
           onOpenSync={() => setShowSyncModal(true)}
-          onExportJson={handleExportJson}
+          onExportJson={ws.exportJson}
           onSelectScope={(nextScope) => {
             setScope(nextScope);
             setActiveIssueId(null);

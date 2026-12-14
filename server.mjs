@@ -17,6 +17,12 @@ const PORT = Number(process.env.OPENLINEAR_PORT || 4177);
 const autoExitEnabled = isStandalone || process.env.OPENLINEAR_AUTO_EXIT === '1';
 
 const REPO_PATTERN = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
+const ALLOWED_ORIGINS = new Set([
+  `http://127.0.0.1:${PORT}`,
+  `http://localhost:${PORT}`,
+  'http://localhost:5173',
+  'http://127.0.0.1:5173',
+]);
 
 const MIME_TYPES = {
   '.html': 'text/html; charset=utf-8',
@@ -123,11 +129,17 @@ async function readData() {
   return JSON.parse(raw);
 }
 
-async function writeData(data) {
-  await ensureDataFile();
-  const tmp = `${DATA_FILE}.tmp`;
-  await fs.writeFile(tmp, JSON.stringify(data, null, 2), 'utf8');
-  await fs.rename(tmp, DATA_FILE);
+let writeQueue = Promise.resolve();
+
+function writeData(data) {
+  const job = writeQueue.then(async () => {
+    await ensureDataFile();
+    const tmp = `${DATA_FILE}.${Date.now()}.${Math.random().toString(36).slice(2, 6)}.tmp`;
+    await fs.writeFile(tmp, JSON.stringify(data, null, 2), 'utf8');
+    await fs.rename(tmp, DATA_FILE);
+  });
+  writeQueue = job.catch(() => {});
+  return job;
 }
 
 async function readJsonBody(req) {
@@ -136,13 +148,17 @@ async function readJsonBody(req) {
   return JSON.parse(Buffer.concat(chunks).toString('utf8'));
 }
 
-function sendJson(res, status, payload) {
-  res.writeHead(status, {
+function sendJson(res, status, payload, req = null) {
+  const origin = req?.headers?.origin;
+  const headers = {
     'Content-Type': 'application/json',
-    'Access-Control-Allow-Origin': '*',
     'Access-Control-Allow-Methods': 'GET,PUT,POST,OPTIONS',
     'Access-Control-Allow-Headers': 'Content-Type',
-  });
+  };
+  if (origin && ALLOWED_ORIGINS.has(origin)) {
+    headers['Access-Control-Allow-Origin'] = origin;
+  }
+  res.writeHead(status, headers);
   res.end(JSON.stringify(payload));
 }
 
@@ -241,9 +257,14 @@ function scheduleShutdown(delayMs = 3000) {
 
 const server = http.createServer(async (req, res) => {
   const reqPath = (req.url || '/').split('?')[0];
+  const origin = req.headers.origin;
+  if (origin && !ALLOWED_ORIGINS.has(origin)) {
+    sendJson(res, 403, { error: 'Forbidden origin' }, req);
+    return;
+  }
 
   if (req.method === 'OPTIONS') {
-    sendJson(res, 204, {});
+    sendJson(res, 204, {}, req);
     return;
   }
 
@@ -253,17 +274,20 @@ const server = http.createServer(async (req, res) => {
       dataFile: DATA_FILE,
       standalone: isStandalone,
       autoExit: autoExitEnabled,
-    });
+    }, req);
     return;
   }
 
   if (reqPath === '/api/events' && req.method === 'GET') {
-    res.writeHead(200, {
+    const sseHeaders = {
       'Content-Type': 'text/event-stream',
       'Cache-Control': 'no-cache',
       Connection: 'keep-alive',
-      'Access-Control-Allow-Origin': '*',
-    });
+    };
+    if (origin && ALLOWED_ORIGINS.has(origin)) {
+      sseHeaders['Access-Control-Allow-Origin'] = origin;
+    }
+    res.writeHead(200, sseHeaders);
     activeClients.add(res);
     hasEverConnected = true;
     cancelShutdown();
@@ -287,7 +311,10 @@ const server = http.createServer(async (req, res) => {
   }
 
   if (reqPath === '/api/client-closing' && req.method === 'POST') {
-    res.writeHead(204, { 'Access-Control-Allow-Origin': '*' });
+    const closeHeaders = origin && ALLOWED_ORIGINS.has(origin)
+      ? { 'Access-Control-Allow-Origin': origin }
+      : {};
+    res.writeHead(204, closeHeaders);
     res.end();
     if (autoExitEnabled && activeClients.size <= 1) {
       cancelShutdown();

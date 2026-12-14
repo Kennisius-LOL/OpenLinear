@@ -126,16 +126,27 @@ export function normalizeState(raw: Partial<AppState> | null | undefined): AppSt
       }))
     : [];
 
-  return { projects, issues, cycles, savedViews };
+  const deletedIds: Record<string, string> =
+    raw?.deletedIds && typeof raw.deletedIds === 'object' ? { ...raw.deletedIds } : {};
+
+  return { projects, issues, cycles, savedViews, deletedIds };
 }
 
-export async function loadState(): Promise<{ state: AppState; syncedToDisk: boolean }> {
+export async function loadState(): Promise<{
+  state: AppState;
+  syncedToDisk: boolean;
+  loadFailed: boolean;
+}> {
+  let serverErrored = false;
   try {
     const res = await fetch('/api/state');
     if (res.ok) {
       const data = normalizeState((await res.json()) as Partial<AppState>);
       localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(data));
-      return { state: data, syncedToDisk: true };
+      return { state: data, syncedToDisk: true, loadFailed: false };
+    }
+    if (res.status >= 500) {
+      serverErrored = true;
     }
   } catch {
     // Fallback to localStorage when API server is unavailable
@@ -147,13 +158,14 @@ export async function loadState(): Promise<{ state: AppState; syncedToDisk: bool
       return {
         state: normalizeState(JSON.parse(cached) as Partial<AppState>),
         syncedToDisk: false,
+        loadFailed: serverErrored,
       };
     }
   } catch {
     // Ignore parse errors
   }
 
-  return { state: FALLBACK_STATE, syncedToDisk: false };
+  return { state: FALLBACK_STATE, syncedToDisk: false, loadFailed: serverErrored };
 }
 
 export async function saveState(state: AppState): Promise<boolean> {
@@ -261,24 +273,47 @@ export async function setGitHubIssueState(payload: {
 }
 
 export function mergeStates(local: AppState, remote: AppState): AppState {
+  const deletedIds: Record<string, string> = { ...(remote.deletedIds ?? {}) };
+  for (const [id, ts] of Object.entries(local.deletedIds ?? {})) {
+    const prevTs = Date.parse(deletedIds[id] ?? '') || 0;
+    const nextTs = Date.parse(ts) || 0;
+    if (!deletedIds[id] || nextTs >= prevTs) {
+      deletedIds[id] = ts;
+    }
+  }
+
+  const isDeleted = (id: string, updatedAt?: string): boolean => {
+    const delIso = deletedIds[id];
+    if (!delIso) return false;
+    if (!updatedAt) return true;
+    return (Date.parse(delIso) || 0) >= (Date.parse(updatedAt) || 0);
+  };
+
   const projectMap = new Map<string, Project>();
-  for (const p of remote.projects) projectMap.set(p.id, p);
+  for (const p of remote.projects) if (!isDeleted(p.id)) projectMap.set(p.id, p);
   for (const p of local.projects) {
+    if (isDeleted(p.id)) continue;
     const existing = projectMap.get(p.id);
-    projectMap.set(p.id, existing && !p.githubRepo && existing.githubRepo ? { ...p, githubRepo: existing.githubRepo } : p);
+    projectMap.set(
+      p.id,
+      existing && !p.githubRepo && existing.githubRepo ? { ...p, githubRepo: existing.githubRepo } : p
+    );
   }
 
   const cycleMap = new Map<string, Cycle>();
-  for (const c of remote.cycles) cycleMap.set(c.id, c);
-  for (const c of local.cycles) cycleMap.set(c.id, c);
+  for (const c of remote.cycles) if (!isDeleted(c.id)) cycleMap.set(c.id, c);
+  for (const c of local.cycles) if (!isDeleted(c.id)) cycleMap.set(c.id, c);
 
   const viewMap = new Map<string, SavedView>();
-  for (const v of remote.savedViews) viewMap.set(v.id, v);
-  for (const v of local.savedViews) viewMap.set(v.id, v);
+  for (const v of remote.savedViews) if (!isDeleted(v.id)) viewMap.set(v.id, v);
+  for (const v of local.savedViews) if (!isDeleted(v.id)) viewMap.set(v.id, v);
 
   const issueMap = new Map<string, Issue>();
-  for (const i of remote.issues) issueMap.set(i.id, i);
+  for (const i of remote.issues) {
+    if (!isDeleted(i.id, i.updatedAt)) issueMap.set(i.id, i);
+  }
   for (const i of local.issues) {
+    if (isDeleted(i.id, i.updatedAt)) continue;
     const existing = issueMap.get(i.id);
     if (!existing) {
       issueMap.set(i.id, i);
@@ -294,6 +329,7 @@ export function mergeStates(local: AppState, remote: AppState): AppState {
     cycles: Array.from(cycleMap.values()),
     savedViews: Array.from(viewMap.values()),
     issues: Array.from(issueMap.values()),
+    deletedIds,
   };
 }
 

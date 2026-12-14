@@ -6,11 +6,16 @@ const npmCmd = isWin ? 'npm.cmd' : 'npm';
 const api = spawn(process.execPath, ['server.mjs'], { stdio: 'inherit' });
 const vite = spawn(npmCmd, ['run', 'dev:vite'], { stdio: 'inherit' });
 
-function shutdown() {
+let shuttingDown = false;
+function shutdown(code = 0) {
+  if (shuttingDown) return;
+  shuttingDown = true;
   api.kill();
   vite.kill();
-  process.exit(0);
+  process.exit(code);
 }
 
-process.on('SIGINT', shutdown);
-process.on('SIGTERM', shutdown);
+api.on('exit', (code) => shutdown(code ?? 0));
+vite.on('exit', (code) => shutdown(code ?? 0));
+process.on('SIGINT', () => shutdown(0));
+process.on('SIGTERM', () => shutdown(0));

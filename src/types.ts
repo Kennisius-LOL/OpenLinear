@@ -76,6 +76,7 @@ export interface AppState {
   issues: Issue[];
   cycles: Cycle[];
   savedViews: SavedView[];
+  deletedIds?: Record<string, string>;
 }
 
 export const EMPTY_FILTERS: FilterCriteria = {

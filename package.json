@@ -8,6 +8,7 @@
     "dev:vite": "vite",
     "build": "tsc -b && vite build",
     "build:exe": "node build-exe.mjs",
+    "test": "node --test tests/*.test.mjs",
     "lint": "oxlint",
     "preview": "vite preview"
   },

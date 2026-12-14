@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { Calendar, CheckCircle2, FastForward, Plus, Trash2 } from 'lucide-react';
 import type { Cycle, Issue, Project } from '../types';
+import { addDaysIso } from '../utils/git';
 import { PriorityDot, StatusIcon } from './Icons';
 
 interface CyclesViewProps {
@@ -13,12 +14,6 @@ interface CyclesViewProps {
   onDeleteCycle: (cycleId: string) => void;
   onSelectIssue: (issueId: string) => void;
   onCreateIssueInCycle: (cycleId: string) => void;
-}
-
-function addDaysIso(dateStr: string, days: number): string {
-  const base = dateStr ? new Date(`${dateStr}T00:00:00Z`) : new Date();
-  const next = new Date(base.getTime() + days * 86400_000);
-  return next.toISOString().slice(0, 10);
 }
 
 function daysRemaining(endDate: string): number {
