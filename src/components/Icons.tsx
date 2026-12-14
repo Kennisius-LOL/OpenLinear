@@ -7,14 +7,6 @@ import {
 } from 'lucide-react';
 import { PRIORITY_META, type IssuePriority, type IssueStatus } from '../types';
 
-export function OpenLinearLogo({ size = 18 }: { size?: number }) {
-  return (
-    <svg width={size} height={size} viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-      <path d="M9.5 3C6.5 6.5 6.5 11.5 9.5 15L11.5 13C9.5 10.5 9.5 7.5 11.5 5L9.5 3ZM14.5 9C11.5 12.5 11.5 17.5 14.5 21L16.5 19C14.5 16.5 14.5 13.5 16.5 11L14.5 9Z" />
-    </svg>
-  );
-}
-
 export function StatusIcon({ status, size = 15 }: { status: IssueStatus; size?: number }) {
   switch (status) {
     case 'backlog':

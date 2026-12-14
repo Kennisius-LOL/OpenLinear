@@ -21,7 +21,7 @@ import {
 } from 'lucide-react';
 import { CyclesView } from './components/CyclesView';
 import { FilterBar } from './components/FilterBar';
-import { OpenLinearLogo, PriorityDot, StatusIcon } from './components/Icons';
+import { PriorityDot, StatusIcon } from './components/Icons';
 import { IssueDetailView } from './components/IssueDetailView';
 import {
   CommandPalette,
@@ -886,7 +886,7 @@ export function App() {
           <div className="workspace-header">
             <div className="workspace-brand">
               <div className="brand-circle">
-                <OpenLinearLogo size={18} />
+                <img src="./logo.png" alt="openLinear" className="brand-logo-img" />
               </div>
               <div style={{ minWidth: 0 }}>
                 <p className="brand-title">openLinear</p>
