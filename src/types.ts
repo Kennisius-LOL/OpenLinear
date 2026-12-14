@@ -36,6 +36,7 @@ export interface Cycle {
   startDate: string;
   endDate: string;
   status: 'upcoming' | 'active' | 'completed';
+  updatedAt?: string;
 }
 
 export interface Issue {

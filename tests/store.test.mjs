@@ -102,6 +102,52 @@ test('mergeStates merges newer updates and honors deletion tombstones', () => {
   assert.equal(merged.deletedIds['COR-2'], '2026-01-05T00:00:00.000Z');
 });
 
+test('mergeStates keeps newer cycle status and prevents duplicate active cycles', () => {
+  const local = store.normalizeState({
+    projects: [{ id: 'p1', name: 'Core', key: 'COR', color: '#5E6AD2' }],
+    cycles: [
+      {
+        id: 'c1',
+        name: 'Cycle 1',
+        startDate: '2026-01-01',
+        endDate: '2026-01-14',
+        status: 'active',
+        updatedAt: '2026-01-01T00:00:00.000Z',
+      },
+    ],
+    issues: [],
+  });
+
+  const remote = store.normalizeState({
+    projects: [{ id: 'p1', name: 'Core', key: 'COR', color: '#5E6AD2' }],
+    cycles: [
+      {
+        id: 'c1',
+        name: 'Cycle 1',
+        startDate: '2026-01-01',
+        endDate: '2026-01-14',
+        status: 'completed',
+        updatedAt: '2026-01-15T00:00:00.000Z',
+      },
+      {
+        id: 'c2',
+        name: 'Cycle 2',
+        startDate: '2026-01-15',
+        endDate: '2026-01-29',
+        status: 'active',
+        updatedAt: '2026-01-15T00:00:01.000Z',
+      },
+    ],
+    issues: [],
+  });
+
+  const merged = store.mergeStates(local, remote);
+  const byId = new Map(merged.cycles.map((c) => [c.id, c]));
+  assert.equal(byId.get('c1')?.status, 'completed');
+  assert.equal(byId.get('c2')?.status, 'active');
+  assert.equal(merged.cycles.filter((c) => c.status === 'active').length, 1);
+});
+
 test('git utilities generate branch names, next IDs, descendants, and ISO dates', () => {
   assert.equal(
     git.toBranchName({ id: 'LIN-42', title: 'Fix: CORS & Write Queue!!' }),

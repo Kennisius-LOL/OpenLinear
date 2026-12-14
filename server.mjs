@@ -4,13 +4,14 @@ import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import * as sea from 'node:sea';
+import defaultSeed from './src/defaultState.json' with { type: 'json' };
 
 const __dirname = typeof import.meta.url === 'string'
   ? path.dirname(fileURLToPath(import.meta.url))
   : process.cwd();
 const isStandalone = Boolean(sea.isSea?.() || globalThis.__EMBEDDED_ASSETS__);
 const APP_ROOT = isStandalone ? path.dirname(process.execPath) : __dirname;
-const DATA_DIR = path.join(APP_ROOT, 'data');
+const DATA_DIR = process.env.OPENLINEAR_DATA_DIR || path.join(APP_ROOT, 'data');
 const DATA_FILE = path.join(DATA_DIR, 'openlinear.json');
 const DIST_DIR = path.join(__dirname, 'dist');
 const PORT = Number(process.env.OPENLINEAR_PORT || 4177);
@@ -42,16 +43,7 @@ function todayIsoDate(offsetDays = 0) {
 const DEFAULT_NOW = new Date().toISOString();
 
 const DEFAULT_DATA = {
-  projects: [
-    {
-      id: 'proj-1',
-      name: 'OpenLinear',
-      key: 'LIN',
-      color: '#5E6AD2',
-      githubRepo: 'Kennisius-LOL/OpenLinear',
-    },
-    { id: 'proj-2', name: 'General', key: 'GEN', color: '#26B5CE' },
-  ],
+  projects: defaultSeed.projects,
   cycles: [
     {
       id: 'cycle-1',
@@ -59,59 +51,19 @@ const DEFAULT_DATA = {
       startDate: todayIsoDate(0),
       endDate: todayIsoDate(14),
       status: 'active',
+      updatedAt: DEFAULT_NOW,
     },
   ],
   savedViews: [],
-  issues: [
-    {
-      id: 'LIN-1',
-      title: 'Welcome to OpenLinear — press C to create an issue',
-      description: 'Local-first, keyboard-driven issue tracker. All data is saved to `data/openlinear.json`.',
-      status: 'todo',
-      priority: 'high',
-      projectId: 'proj-1',
-      labels: ['setup'],
-      parentId: null,
-      cycleId: 'cycle-1',
-      comments: [],
-      activity: [],
-      githubRef: null,
-      createdAt: DEFAULT_NOW,
-      updatedAt: DEFAULT_NOW,
-    },
-    {
-      id: 'LIN-2',
-      title: 'Try Ctrl+K (or Cmd+K) to open the Command Palette',
-      description: 'Jump between views, filter by status, or create issues from anywhere.',
-      status: 'in_progress',
-      priority: 'medium',
-      projectId: 'proj-1',
-      labels: ['ux'],
-      parentId: null,
-      cycleId: 'cycle-1',
-      comments: [],
-      activity: [],
-      githubRef: null,
-      createdAt: DEFAULT_NOW,
-      updatedAt: DEFAULT_NOW,
-    },
-    {
-      id: 'LIN-3',
-      title: 'Use J / K to navigate and 1-5 to change status',
-      description: 'Keyboard shortcuts work across both List and Board views.',
-      status: 'backlog',
-      priority: 'low',
-      projectId: 'proj-1',
-      labels: ['shortcuts'],
-      parentId: null,
-      cycleId: null,
-      comments: [],
-      activity: [],
-      githubRef: null,
-      createdAt: DEFAULT_NOW,
-      updatedAt: DEFAULT_NOW,
-    },
-  ],
+  deletedIds: {},
+  issues: defaultSeed.issues.map((issue) => ({
+    ...issue,
+    comments: [],
+    activity: [],
+    githubRef: null,
+    createdAt: DEFAULT_NOW,
+    updatedAt: DEFAULT_NOW,
+  })),
 };
 
 async function ensureDataFile() {
@@ -148,17 +100,12 @@ async function readJsonBody(req) {
   return JSON.parse(Buffer.concat(chunks).toString('utf8'));
 }
 
-function sendJson(res, status, payload, req = null) {
-  const origin = req?.headers?.origin;
-  const headers = {
+function sendJson(res, status, payload) {
+  res.writeHead(status, {
     'Content-Type': 'application/json',
     'Access-Control-Allow-Methods': 'GET,PUT,POST,OPTIONS',
     'Access-Control-Allow-Headers': 'Content-Type',
-  };
-  if (origin && ALLOWED_ORIGINS.has(origin)) {
-    headers['Access-Control-Allow-Origin'] = origin;
-  }
-  res.writeHead(status, headers);
+  });
   res.end(JSON.stringify(payload));
 }
 
@@ -258,13 +205,16 @@ function scheduleShutdown(delayMs = 3000) {
 const server = http.createServer(async (req, res) => {
   const reqPath = (req.url || '/').split('?')[0];
   const origin = req.headers.origin;
-  if (origin && !ALLOWED_ORIGINS.has(origin)) {
-    sendJson(res, 403, { error: 'Forbidden origin' }, req);
-    return;
+  if (origin) {
+    if (!ALLOWED_ORIGINS.has(origin)) {
+      sendJson(res, 403, { error: 'Forbidden origin' });
+      return;
+    }
+    res.setHeader('Access-Control-Allow-Origin', origin);
   }
 
   if (req.method === 'OPTIONS') {
-    sendJson(res, 204, {}, req);
+    sendJson(res, 204, {});
     return;
   }
 
@@ -274,20 +224,16 @@ const server = http.createServer(async (req, res) => {
       dataFile: DATA_FILE,
       standalone: isStandalone,
       autoExit: autoExitEnabled,
-    }, req);
+    });
     return;
   }
 
   if (reqPath === '/api/events' && req.method === 'GET') {
-    const sseHeaders = {
+    res.writeHead(200, {
       'Content-Type': 'text/event-stream',
       'Cache-Control': 'no-cache',
       Connection: 'keep-alive',
-    };
-    if (origin && ALLOWED_ORIGINS.has(origin)) {
-      sseHeaders['Access-Control-Allow-Origin'] = origin;
-    }
-    res.writeHead(200, sseHeaders);
+    });
     activeClients.add(res);
     hasEverConnected = true;
     cancelShutdown();
@@ -311,10 +257,7 @@ const server = http.createServer(async (req, res) => {
   }
 
   if (reqPath === '/api/client-closing' && req.method === 'POST') {
-    const closeHeaders = origin && ALLOWED_ORIGINS.has(origin)
-      ? { 'Access-Control-Allow-Origin': origin }
-      : {};
-    res.writeHead(204, closeHeaders);
+    res.writeHead(204);
     res.end();
     if (autoExitEnabled && activeClients.size <= 1) {
       cancelShutdown();
@@ -545,11 +488,16 @@ const server = http.createServer(async (req, res) => {
 
   if (req.method === 'GET' && embedded) {
     const key = reqPath === '/' ? '/index.html' : reqPath;
-    const asset = embedded[key] || embedded['/index.html'];
-    if (asset) {
+    const directAsset = embedded[key];
+    if (directAsset) {
       const ext = path.extname(key);
       res.writeHead(200, { 'Content-Type': MIME_TYPES[ext] || 'application/octet-stream' });
-      res.end(Buffer.from(asset, 'base64'));
+      res.end(Buffer.from(directAsset, 'base64'));
+      return;
+    }
+    if (!path.extname(key) && embedded['/index.html']) {
+      res.writeHead(200, { 'Content-Type': MIME_TYPES['.html'] });
+      res.end(Buffer.from(embedded['/index.html'], 'base64'));
       return;
     }
   }

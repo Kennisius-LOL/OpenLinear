@@ -1,0 +1,52 @@
+{
+  "projects": [
+    {
+      "id": "proj-1",
+      "name": "OpenLinear",
+      "key": "LIN",
+      "color": "#5E6AD2",
+      "githubRepo": "Kennisius-LOL/OpenLinear"
+    },
+    {
+      "id": "proj-2",
+      "name": "General",
+      "key": "GEN",
+      "color": "#26B5CE"
+    }
+  ],
+  "issues": [
+    {
+      "id": "LIN-1",
+      "title": "Welcome to OpenLinear — press C to create an issue",
+      "description": "Local-first, keyboard-driven issue tracker. All data persists locally and syncs via GitHub CLI or Secret Gists.",
+      "status": "todo",
+      "priority": "high",
+      "projectId": "proj-1",
+      "labels": ["setup"],
+      "parentId": null,
+      "cycleId": "cycle-1"
+    },
+    {
+      "id": "LIN-2",
+      "title": "Try Ctrl+K (or Cmd+K) to open the Command Palette",
+      "description": "Jump between views, filter by status, or create issues from anywhere.",
+      "status": "in_progress",
+      "priority": "medium",
+      "projectId": "proj-1",
+      "labels": ["ux"],
+      "parentId": null,
+      "cycleId": "cycle-1"
+    },
+    {
+      "id": "LIN-3",
+      "title": "Use J / K to navigate and 1-5 to change status",
+      "description": "Keyboard shortcuts work across both List and Board views.",
+      "status": "backlog",
+      "priority": "low",
+      "projectId": "proj-1",
+      "labels": ["shortcuts"],
+      "parentId": null,
+      "cycleId": null
+    }
+  ]
+}

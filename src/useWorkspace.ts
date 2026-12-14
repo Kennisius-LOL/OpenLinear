@@ -104,6 +104,8 @@ export function useWorkspace(notify: (msg: string) => void, isAndroidApp: boolea
 
   // Prevent overwriting disk with fallback starter data if initial server load returned 500
   const allowPersistRef = useRef(true);
+  const stateRef = useRef<AppState>(state);
+  stateRef.current = state;
 
   useEffect(() => {
     const disconnect = connectLifecycleStream();
@@ -112,6 +114,7 @@ export function useWorkspace(notify: (msg: string) => void, isAndroidApp: boolea
       if (loadFailed) {
         notify('Disk read failed — autosave paused to protect data/openlinear.json');
       }
+      stateRef.current = initial;
       setState(initial);
       setSyncedToDisk(synced);
       setLoaded(true);
@@ -130,7 +133,10 @@ export function useWorkspace(notify: (msg: string) => void, isAndroidApp: boolea
 
   const mutateState = useCallback((updater: (prev: AppState) => AppState) => {
     allowPersistRef.current = true;
-    setState(updater);
+    const next = updater(stateRef.current);
+    stateRef.current = next;
+    setState(next);
+    return next;
   }, []);
 
   const recordUpdateIssue = useCallback(
@@ -161,10 +167,11 @@ export function useWorkspace(notify: (msg: string) => void, isAndroidApp: boolea
       parentId: string | null;
       labels: string[];
     }): string => {
+      const current = stateRef.current;
       const project =
-        state.projects.find((p) => p.id === input.projectId) ?? state.projects[0];
+        current.projects.find((p) => p.id === input.projectId) ?? current.projects[0];
       const now = new Date().toISOString();
-      const newId = nextIssueId(state.issues, project?.key ?? 'LIN');
+      const newId = nextIssueId(current.issues, project?.key ?? 'LIN');
       const newIssue: Issue = {
         id: newId,
         title: input.title.trim(),
@@ -184,15 +191,16 @@ export function useWorkspace(notify: (msg: string) => void, isAndroidApp: boolea
       mutateState((prev) => ({ ...prev, issues: [newIssue, ...prev.issues] }));
       return newId;
     },
-    [state.projects, state.issues, mutateState]
+    [mutateState]
   );
 
   const createSubIssue = useCallback(
     (parent: Issue, title: string) => {
-      const project = state.projects.find((p) => p.id === parent.projectId) ?? state.projects[0];
+      const current = stateRef.current;
+      const project = current.projects.find((p) => p.id === parent.projectId) ?? current.projects[0];
       const now = new Date().toISOString();
       const child: Issue = {
-        id: nextIssueId(state.issues, project?.key ?? 'LIN'),
+        id: nextIssueId(current.issues, project?.key ?? 'LIN'),
         title,
         description: '',
         status: 'todo',
@@ -222,7 +230,7 @@ export function useWorkspace(notify: (msg: string) => void, isAndroidApp: boolea
           .concat(child),
       }));
     },
-    [state.projects, state.issues, mutateState]
+    [mutateState]
   );
 
   const deleteIssue = useCallback(
@@ -371,13 +379,16 @@ export function useWorkspace(notify: (msg: string) => void, isAndroidApp: boolea
 
   const createCycle = useCallback(
     (input: Omit<Cycle, 'id'>) => {
-      const newCycle: Cycle = { id: `cycle-${Date.now()}`, ...input };
+      const now = new Date().toISOString();
+      const newCycle: Cycle = { id: `cycle-${Date.now()}`, ...input, updatedAt: now };
       mutateState((prev) => ({
         ...prev,
         cycles: [
           ...(input.status === 'active'
             ? prev.cycles.map((c) =>
-                c.status === 'active' ? { ...c, status: 'completed' as const } : c
+                c.status === 'active'
+                  ? { ...c, status: 'completed' as const, updatedAt: now }
+                  : c
               )
             : prev.cycles),
           newCycle,
@@ -390,11 +401,12 @@ export function useWorkspace(notify: (msg: string) => void, isAndroidApp: boolea
 
   const activateCycle = useCallback(
     (cycleId: string) => {
+      const now = new Date().toISOString();
       mutateState((prev) => ({
         ...prev,
         cycles: prev.cycles.map((c) => {
-          if (c.id === cycleId) return { ...c, status: 'active' };
-          if (c.status === 'active') return { ...c, status: 'completed' };
+          if (c.id === cycleId) return { ...c, status: 'active', updatedAt: now };
+          if (c.status === 'active') return { ...c, status: 'completed', updatedAt: now };
           return c;
         }),
       }));
@@ -404,7 +416,7 @@ export function useWorkspace(notify: (msg: string) => void, isAndroidApp: boolea
 
   const completeAndRollover = useCallback(
     (cycleId: string) => {
-      const current = state.cycles.find((c) => c.id === cycleId);
+      const current = stateRef.current.cycles.find((c) => c.id === cycleId);
       if (!current) return;
       const startMs = Date.parse(`${current.startDate}T00:00:00Z`);
       const endMs = Date.parse(`${current.endDate}T00:00:00Z`);
@@ -414,20 +426,21 @@ export function useWorkspace(notify: (msg: string) => void, isAndroidApp: boolea
           : 14;
       const nextStart = addDaysIso(current.endDate, 1);
       const nextEnd = addDaysIso(nextStart, durationDays);
+      const now = new Date().toISOString();
       const nextCycle: Cycle = {
         id: `cycle-${Date.now()}`,
-        name: `Cycle ${state.cycles.length + 1}`,
+        name: `Cycle ${stateRef.current.cycles.length + 1}`,
         startDate: nextStart,
         endDate: nextEnd,
         status: 'active',
+        updatedAt: now,
       };
-      const now = new Date().toISOString();
       let rolledCount = 0;
       mutateState((prev) => ({
         ...prev,
         cycles: [
           ...prev.cycles.map((c) =>
-            c.id === cycleId ? { ...c, status: 'completed' as const } : c
+            c.id === cycleId ? { ...c, status: 'completed' as const, updatedAt: now } : c
           ),
           nextCycle,
         ],
@@ -446,7 +459,7 @@ export function useWorkspace(notify: (msg: string) => void, isAndroidApp: boolea
       }));
       notify(`Completed ${current.name} · rolled over ${rolledCount} issue(s) to ${nextCycle.name}`);
     },
-    [state.cycles, mutateState, notify]
+    [mutateState, notify]
   );
 
   const deleteCycle = useCallback(
@@ -456,6 +469,9 @@ export function useWorkspace(notify: (msg: string) => void, isAndroidApp: boolea
         ...prev,
         deletedIds: { ...(prev.deletedIds ?? {}), [cycleId]: now },
         cycles: prev.cycles.filter((c) => c.id !== cycleId),
+        issues: prev.issues.map((i) =>
+          i.cycleId === cycleId ? { ...i, cycleId: null, updatedAt: now } : i
+        ),
       }));
     },
     [mutateState]

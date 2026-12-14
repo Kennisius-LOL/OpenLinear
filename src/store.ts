@@ -1,3 +1,4 @@
+import defaultSeed from './defaultState.json';
 import {
   EMPTY_FILTERS,
   type AppState,
@@ -18,16 +19,7 @@ function todayIsoDate(offsetDays = 0): string {
 const FALLBACK_NOW = new Date().toISOString();
 
 const FALLBACK_STATE: AppState = {
-  projects: [
-    {
-      id: 'proj-1',
-      name: 'OpenLinear',
-      key: 'LIN',
-      color: '#5E6AD2',
-      githubRepo: 'Kennisius-LOL/OpenLinear',
-    },
-    { id: 'proj-2', name: 'General', key: 'GEN', color: '#26B5CE' },
-  ],
+  projects: defaultSeed.projects as Project[],
   cycles: [
     {
       id: 'cycle-1',
@@ -35,44 +27,21 @@ const FALLBACK_STATE: AppState = {
       startDate: todayIsoDate(0),
       endDate: todayIsoDate(14),
       status: 'active',
+      updatedAt: FALLBACK_NOW,
     },
   ],
   savedViews: [],
-  issues: [
-    {
-      id: 'LIN-1',
-      title: 'Welcome to OpenLinear — tap + to create an issue',
-      description:
-        'Local-first, offline-ready issue tracker. Data persists locally and auto-updates via GitHub Releases.',
-      status: 'todo',
-      priority: 'high',
-      projectId: 'proj-1',
-      labels: ['setup'],
-      parentId: null,
-      cycleId: 'cycle-1',
-      comments: [],
-      activity: [],
-      githubRef: null,
-      createdAt: FALLBACK_NOW,
-      updatedAt: FALLBACK_NOW,
-    },
-    {
-      id: 'LIN-2',
-      title: 'Use the Cycle Board and Roadmap to track focus',
-      description: 'Switch between Inbox, Board, and Cycles & Roadmap views anytime.',
-      status: 'in_progress',
-      priority: 'medium',
-      projectId: 'proj-1',
-      labels: ['ux'],
-      parentId: null,
-      cycleId: 'cycle-1',
-      comments: [],
-      activity: [],
-      githubRef: null,
-      createdAt: FALLBACK_NOW,
-      updatedAt: FALLBACK_NOW,
-    },
-  ],
+  deletedIds: {},
+  issues: defaultSeed.issues.map((issue) => ({
+    ...issue,
+    status: issue.status as Issue['status'],
+    priority: issue.priority as Issue['priority'],
+    comments: [],
+    activity: [],
+    githubRef: null,
+    createdAt: FALLBACK_NOW,
+    updatedAt: FALLBACK_NOW,
+  })),
 };
 
 function normalizeFilters(raw?: Partial<FilterCriteria> | null): FilterCriteria {
@@ -301,8 +270,31 @@ export function mergeStates(local: AppState, remote: AppState): AppState {
   }
 
   const cycleMap = new Map<string, Cycle>();
-  for (const c of remote.cycles) if (!isDeleted(c.id)) cycleMap.set(c.id, c);
-  for (const c of local.cycles) if (!isDeleted(c.id)) cycleMap.set(c.id, c);
+  for (const c of remote.cycles) {
+    if (!isDeleted(c.id, c.updatedAt)) cycleMap.set(c.id, c);
+  }
+  for (const c of local.cycles) {
+    if (isDeleted(c.id, c.updatedAt)) continue;
+    const existing = cycleMap.get(c.id);
+    if (!existing) {
+      cycleMap.set(c.id, c);
+      continue;
+    }
+    const localTs = Date.parse(c.updatedAt ?? '') || 0;
+    const remoteTs = Date.parse(existing.updatedAt ?? '') || 0;
+    cycleMap.set(c.id, remoteTs > localTs ? existing : c);
+  }
+  const mergedCycles = Array.from(cycleMap.values());
+  const activeCycles = mergedCycles.filter((c) => c.status === 'active');
+  if (activeCycles.length > 1) {
+    activeCycles.sort((a, b) => (Date.parse(b.updatedAt ?? '') || 0) - (Date.parse(a.updatedAt ?? '') || 0));
+    const keepActiveId = activeCycles[0].id;
+    for (let idx = 0; idx < mergedCycles.length; idx += 1) {
+      if (mergedCycles[idx].status === 'active' && mergedCycles[idx].id !== keepActiveId) {
+        mergedCycles[idx] = { ...mergedCycles[idx], status: 'completed' };
+      }
+    }
+  }
 
   const viewMap = new Map<string, SavedView>();
   for (const v of remote.savedViews) if (!isDeleted(v.id)) viewMap.set(v.id, v);
@@ -326,7 +318,7 @@ export function mergeStates(local: AppState, remote: AppState): AppState {
 
   return {
     projects: Array.from(projectMap.values()),
-    cycles: Array.from(cycleMap.values()),
+    cycles: mergedCycles,
     savedViews: Array.from(viewMap.values()),
     issues: Array.from(issueMap.values()),
     deletedIds,
