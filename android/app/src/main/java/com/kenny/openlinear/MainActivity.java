@@ -43,7 +43,7 @@ import java.util.Map;
 
 public class MainActivity extends Activity {
 
-    private static final String RELEASES_API = "https://api.github.com/repos/mackenziebirlymassie-lang/OpenLinear/releases/latest";
+    private static final String RELEASES_API = "https://api.github.com/repos/Kennisius-LOL/OpenLinear/releases/latest";
     private static final String APP_HOST = "appassets.androidplatform.net";
     private static final String APP_ORIGIN = "https://" + APP_HOST;
     private static final int REQ_CREATE_DOCUMENT = 1001;

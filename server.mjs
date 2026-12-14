@@ -41,7 +41,7 @@ const DEFAULT_DATA = {
       name: 'OpenLinear',
       key: 'LIN',
       color: '#5E6AD2',
-      githubRepo: 'mackenziebirlymassie-lang/OpenLinear',
+      githubRepo: 'Kennisius-LOL/OpenLinear',
     },
     { id: 'proj-2', name: 'General', key: 'GEN', color: '#26B5CE' },
   ],
