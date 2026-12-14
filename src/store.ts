@@ -11,14 +11,68 @@ import {
 
 const LOCAL_STORAGE_KEY = 'openlinear_state_v1';
 
+function todayIsoDate(offsetDays = 0): string {
+  return new Date(Date.now() + offsetDays * 86400_000).toISOString().slice(0, 10);
+}
+
+const FALLBACK_NOW = new Date().toISOString();
+
 const FALLBACK_STATE: AppState = {
   projects: [
-    { id: 'proj-1', name: 'OpenLinear', key: 'LIN', color: '#5E6AD2' },
+    {
+      id: 'proj-1',
+      name: 'OpenLinear',
+      key: 'LIN',
+      color: '#5E6AD2',
+      githubRepo: 'mackenziebirlymassie-lang/OpenLinear',
+    },
     { id: 'proj-2', name: 'General', key: 'GEN', color: '#26B5CE' },
   ],
-  issues: [],
-  cycles: [],
+  cycles: [
+    {
+      id: 'cycle-1',
+      name: 'Cycle 1',
+      startDate: todayIsoDate(0),
+      endDate: todayIsoDate(14),
+      status: 'active',
+    },
+  ],
   savedViews: [],
+  issues: [
+    {
+      id: 'LIN-1',
+      title: 'Welcome to OpenLinear — tap + to create an issue',
+      description:
+        'Local-first, offline-ready issue tracker. Data persists locally and auto-updates via GitHub Releases.',
+      status: 'todo',
+      priority: 'high',
+      projectId: 'proj-1',
+      labels: ['setup'],
+      parentId: null,
+      cycleId: 'cycle-1',
+      comments: [],
+      activity: [],
+      githubRef: null,
+      createdAt: FALLBACK_NOW,
+      updatedAt: FALLBACK_NOW,
+    },
+    {
+      id: 'LIN-2',
+      title: 'Use the Cycle Board and Roadmap to track focus',
+      description: 'Switch between Inbox, Board, and Cycles & Roadmap views anytime.',
+      status: 'in_progress',
+      priority: 'medium',
+      projectId: 'proj-1',
+      labels: ['ux'],
+      parentId: null,
+      cycleId: 'cycle-1',
+      comments: [],
+      activity: [],
+      githubRef: null,
+      createdAt: FALLBACK_NOW,
+      updatedAt: FALLBACK_NOW,
+    },
+  ],
 };
 
 function normalizeFilters(raw?: Partial<FilterCriteria> | null): FilterCriteria {

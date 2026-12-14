@@ -14,6 +14,11 @@ dist-ssr
 OpenLinear.exe
 .sea-build
 data/
+android/.gradle
+android/build
+android/app/build
+android/app/src/main/assets
+android/local.properties
 
 # Editor directories and files
 .vscode/*

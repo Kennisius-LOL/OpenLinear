@@ -1780,6 +1780,45 @@ a {
   font-size: 13px;
 }
 
+.ota-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 16px;
+  border-radius: 12px;
+  background: rgba(79, 70, 229, 0.16);
+  border: 1px solid var(--primary);
+  flex-wrap: wrap;
+}
+
+.mobile-dock {
+  display: none;
+}
+
+.mobile-dock-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  border-radius: 9999px;
+  color: var(--text-secondary);
+  -webkit-tap-highlight-color: transparent;
+  touch-action: manipulation;
+  transition: background var(--ease-state), color var(--ease-state);
+}
+
+.mobile-dock-btn.active {
+  background: var(--contrast-card);
+  color: var(--on-contrast-card);
+}
+
+.mobile-dock-create {
+  background: var(--primary-container);
+  color: var(--on-primary-container);
+}
+
 @keyframes spin {
   from {
     transform: rotate(0deg);
@@ -1813,10 +1852,19 @@ a {
     border-right: none;
     border-bottom: 1px solid var(--border-strong);
     padding: 12px 16px;
-    gap: 12px;
+    gap: 10px;
   }
+  .sidebar .nav-section,
+  .sidebar .quick-capture-btn,
   .sidebar-cycle-card {
     display: none;
+  }
+  .workspace-container {
+    padding: 16px 16px 104px;
+  }
+  .page-title {
+    font-size: 26px;
+    line-height: 32px;
   }
   .board-grid {
     grid-template-columns: 1fr;
@@ -1826,5 +1874,26 @@ a {
   }
   .cycle-form-grid {
     grid-template-columns: 1fr 1fr;
+  }
+  .mobile-dock {
+    position: fixed;
+    left: 50%;
+    bottom: 16px;
+    transform: translateX(-50%);
+    z-index: 45;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 6px 8px;
+    border-radius: 9999px;
+    background: rgba(14, 14, 17, 0.94);
+    border: 1px solid var(--border-strong);
+    box-shadow: 0 14px 36px rgba(0, 0, 0, 0.65);
+    backdrop-filter: blur(12px);
+  }
+  .toast-banner {
+    bottom: 84px;
+    right: 16px;
+    left: 16px;
   }
 }

@@ -6,6 +6,7 @@ import {
   CalendarRange,
   CheckCircle2,
   Command,
+  Download,
   Filter,
   GitBranch,
   Inbox,
@@ -55,6 +56,32 @@ import {
   type ViewMode,
 } from './types';
 import { copyToClipboard, nextIssueId, toBranchName } from './utils/git';
+
+interface UpdateStatusPayload {
+  state: 'available' | 'downloading' | 'permission' | 'ready' | 'uptodate' | 'busy' | 'error';
+  silent?: boolean;
+  current?: string;
+  latest?: string;
+  url?: string;
+  progress?: number;
+  message?: string;
+}
+
+declare global {
+  interface Window {
+    AndroidUpdater?: {
+      getAppVersion: () => string;
+      checkForUpdate: (silent: boolean) => void;
+      downloadAndInstall: (apkUrl: string) => void;
+      openInstallSettings: () => void;
+      retryInstall: () => void;
+    };
+    AndroidBridge?: {
+      saveFile: (filename: string, mimeType: string, content: string) => void;
+    };
+    __onUpdateStatus?: (payload: UpdateStatusPayload) => void;
+  }
+}
 
 type FilterScope = 'all' | 'active' | 'backlog' | 'done' | 'urgent' | 'cycles' | string;
 
@@ -106,6 +133,8 @@ export function App() {
   const [dragOverCol, setDragOverCol] = useState<IssueStatus | null>(null);
   const [syncingGh, setSyncingGh] = useState(false);
   const [ghStatus, setGhStatus] = useState<GitHubStatus>({ available: false, authenticated: false });
+  const [appVersion] = useState<string | null>(() => window.AndroidUpdater?.getAppVersion() ?? null);
+  const [updateInfo, setUpdateInfo] = useState<UpdateStatusPayload | null>(null);
   const [toast, setToast] = useState<string | null>(null);
 
   const searchInputRef = useRef<HTMLInputElement>(null);
@@ -125,11 +154,33 @@ export function App() {
       setLoaded(true);
     });
     fetchGitHubStatus().then(setGhStatus);
+
+    let otaTimer: number | null = null;
+    if (window.AndroidUpdater) {
+      window.__onUpdateStatus = (payload) => {
+        if (payload.state === 'available' || payload.state === 'downloading' || payload.state === 'permission' || payload.state === 'ready') {
+          setUpdateInfo(payload);
+        } else if (payload.state === 'uptodate') {
+          setUpdateInfo(null);
+          if (!payload.silent) notify(`Already on latest v${payload.current ?? appVersion ?? '1.0'}`);
+        } else if (payload.state === 'busy') {
+          notify('Update check already in progress');
+        } else if (payload.state === 'error' && !payload.silent) {
+          notify(payload.message || 'Update check failed');
+        }
+      };
+      otaTimer = window.setTimeout(() => {
+        window.AndroidUpdater?.checkForUpdate(true);
+      }, 1500);
+    }
+
     return () => {
       disconnect();
+      if (otaTimer) window.clearTimeout(otaTimer);
+      if (window.__onUpdateStatus) delete window.__onUpdateStatus;
       if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
     };
-  }, []);
+  }, [notify, appVersion]);
 
   useEffect(() => {
     if (!loaded) return;
@@ -304,6 +355,25 @@ export function App() {
     },
     [notify]
   );
+
+  const handleExportJson = useCallback(() => {
+    const filename = `openlinear-backup-${new Date().toISOString().slice(0, 10)}.json`;
+    const json = JSON.stringify(state, null, 2);
+    if (window.AndroidBridge?.saveFile) {
+      window.AndroidBridge.saveFile(filename, 'application/json', json);
+      return;
+    }
+    const blob = new Blob([json], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+    notify(`Exported ${filename}`);
+  }, [state, notify]);
 
   useEffect(() => {
     function onKeyDown(e: KeyboardEvent) {
@@ -978,7 +1048,46 @@ export function App() {
         </div>
 
         <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-          <div className="sidebar-github-card">
+          {appVersion ? (
+            <div className="sidebar-github-card">
+              <div className="sidebar-cycle-top">
+                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                  <span
+                    style={{
+                      width: 7,
+                      height: 7,
+                      borderRadius: '50%',
+                      background: '#45DFA4',
+                    }}
+                  />
+                  <span className="brand-subtitle" style={{ color: 'var(--text-primary)' }}>
+                    Android v{appVersion}
+                  </span>
+                </span>
+              </div>
+              <div className="sidebar-github-actions">
+                <button
+                  type="button"
+                  className="btn btn-xs"
+                  style={{ flex: 1, justifyContent: 'center' }}
+                  onClick={() => window.AndroidUpdater?.checkForUpdate(false)}
+                >
+                  <RefreshCw size={11} />
+                  <span>Check Update</span>
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-xs"
+                  style={{ flex: 1, justifyContent: 'center' }}
+                  onClick={handleExportJson}
+                >
+                  <Download size={11} />
+                  <span>Backup</span>
+                </button>
+              </div>
+            </div>
+          ) : (
+            <div className="sidebar-github-card">
             <div className="sidebar-cycle-top">
               <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
                 <span
@@ -1021,6 +1130,7 @@ export function App() {
               </button>
             </div>
           </div>
+          )}
 
           <div className="sidebar-cycle-card">
           <div className="sidebar-cycle-top">
@@ -1044,6 +1154,63 @@ export function App() {
 
       <main className="main-area">
         <div className="workspace-container">
+          {updateInfo && (
+            <div className="ota-banner">
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+                <strong style={{ fontSize: 13 }}>
+                  {updateInfo.state === 'available' &&
+                    `Update available: v${updateInfo.latest} (current v${updateInfo.current})`}
+                  {updateInfo.state === 'downloading' &&
+                    `Downloading update... ${updateInfo.progress ?? 0}%`}
+                  {updateInfo.state === 'permission' &&
+                    'Enable "Install unknown apps" for openLinear to apply update'}
+                  {updateInfo.state === 'ready' && 'Update downloaded — ready to install'}
+                </strong>
+                <span className="prop-muted">
+                  Your local issues, cycles, and projects stay intact across updates.
+                </span>
+              </div>
+              <div style={{ display: 'flex', gap: 8, flexShrink: 0 }}>
+                {updateInfo.state === 'available' && updateInfo.url && (
+                  <button
+                    type="button"
+                    className="btn btn-primary btn-xs"
+                    onClick={() => window.AndroidUpdater?.downloadAndInstall(updateInfo.url!)}
+                  >
+                    <Download size={12} />
+                    <span>Download &amp; Install</span>
+                  </button>
+                )}
+                {updateInfo.state === 'permission' && (
+                  <>
+                    <button
+                      type="button"
+                      className="btn btn-primary btn-xs"
+                      onClick={() => window.AndroidUpdater?.openInstallSettings()}
+                    >
+                      <span>Open Settings</span>
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-xs"
+                      onClick={() => window.AndroidUpdater?.retryInstall()}
+                    >
+                      <span>Retry Install</span>
+                    </button>
+                  </>
+                )}
+                {updateInfo.state === 'ready' && (
+                  <button
+                    type="button"
+                    className="btn btn-primary btn-xs"
+                    onClick={() => window.AndroidUpdater?.retryInstall()}
+                  >
+                    <span>Install Now</span>
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
           {activeIssue ? (
             <IssueDetailView
               issue={activeIssue}
@@ -1550,6 +1717,7 @@ export function App() {
             setActiveIssueId(null);
           }}
           onOpenImportRepos={() => setShowImportRepos(true)}
+          onExportJson={handleExportJson}
           onSelectScope={(nextScope) => {
             setScope(nextScope);
             setActiveIssueId(null);
@@ -1564,6 +1732,55 @@ export function App() {
       )}
 
       {toast && <div className="toast-banner">{toast}</div>}
+
+      <nav className="mobile-dock" aria-label="Mobile navigation">
+        <button
+          type="button"
+          className={`mobile-dock-btn ${scope !== 'cycles' && viewMode === 'list' && !activeIssueId ? 'active' : ''}`}
+          aria-label="Inbox & Issues"
+          onClick={() => {
+            if (scope === 'cycles') setScope('all');
+            setViewMode('list');
+            setActiveIssueId(null);
+          }}
+        >
+          <Inbox size={19} />
+        </button>
+        <button
+          type="button"
+          className={`mobile-dock-btn ${scope !== 'cycles' && viewMode === 'board' && !activeIssueId ? 'active' : ''}`}
+          aria-label="Cycle Board"
+          onClick={() => {
+            if (scope === 'cycles') setScope('all');
+            setViewMode('board');
+            setActiveIssueId(null);
+          }}
+        >
+          <Kanban size={19} />
+        </button>
+        <button
+          type="button"
+          className={`mobile-dock-btn ${scope === 'cycles' && !activeIssueId ? 'active' : ''}`}
+          aria-label="Cycles & Roadmap"
+          onClick={() => {
+            setScope('cycles');
+            setActiveIssueId(null);
+          }}
+        >
+          <CalendarRange size={19} />
+        </button>
+        <button
+          type="button"
+          className="mobile-dock-btn mobile-dock-create"
+          aria-label="New Issue"
+          onClick={() => {
+            setCreateCycleOverride(null);
+            setShowCreateIssue(true);
+          }}
+        >
+          <Plus size={20} />
+        </button>
+      </nav>
     </div>
   );
 }

@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import {
   AlertCircle,
+  Download,
   Filter,
   GitBranch,
   IterationCcw,
@@ -469,6 +470,7 @@ export function CommandPalette({
   onToggleFilters,
   onOpenCycles,
   onOpenImportRepos,
+  onExportJson,
   onSelectScope,
   onSelectSavedView,
   onOpenIssue,
@@ -484,6 +486,7 @@ export function CommandPalette({
   onToggleFilters: () => void;
   onOpenCycles: () => void;
   onOpenImportRepos?: () => void;
+  onExportJson?: () => void;
   onSelectScope: (scope: string) => void;
   onSelectSavedView: (view: SavedView) => void;
   onOpenIssue: (issueId: string) => void;
@@ -589,6 +592,22 @@ export function CommandPalette({
                 <span>Import GitHub Repositories</span>
               </span>
               <span className="prop-muted">GitHub</span>
+            </button>
+          )}
+
+          {onExportJson && (
+            <button
+              className="palette-item"
+              onClick={() => {
+                onClose();
+                onExportJson();
+              }}
+            >
+              <span style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                <Download size={13} />
+                <span>Export Workspace JSON</span>
+              </span>
+              <span className="prop-muted">Backup</span>
             </button>
           )}
 

@@ -1,0 +1,39 @@
+plugins {
+    id 'com.android.application'
+}
+
+def ciRun = (System.getenv("GITHUB_RUN_NUMBER") ?: "1").toInteger()
+
+android {
+    namespace 'com.kenny.openlinear'
+    compileSdk 34
+
+    defaultConfig {
+        applicationId "com.kenny.openlinear"
+        minSdk 24
+        targetSdk 34
+        versionCode ciRun
+        versionName "1.0.${ciRun}"
+    }
+
+    buildTypes {
+        debug {
+            minifyEnabled false
+        }
+        release {
+            minifyEnabled false
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}
+
+tasks.register('syncWebAssets', Sync) {
+    from rootProject.file('../dist')
+    into file('src/main/assets')
+}
+
+preBuild.dependsOn(syncWebAssets)
