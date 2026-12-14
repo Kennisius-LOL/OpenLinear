@@ -24,6 +24,7 @@ const MIME_TYPES = {
   '.css': 'text/css; charset=utf-8',
   '.svg': 'image/svg+xml',
   '.png': 'image/png',
+  '.woff2': 'font/woff2',
   '.json': 'application/json',
 };
 
@@ -145,13 +146,17 @@ function sendJson(res, status, payload) {
   res.end(JSON.stringify(payload));
 }
 
-function runGh(args, timeoutMs = 20000) {
+function runGh(args, timeoutMs = 20000, stdinData = null) {
   return new Promise((resolve) => {
     let stdout = '';
     let stderr = '';
     let settled = false;
 
     const child = spawn('gh', args, { windowsHide: true });
+    if (stdinData !== null) {
+      child.stdin.write(stdinData);
+      child.stdin.end();
+    }
     const timer = setTimeout(() => {
       if (!settled) {
         settled = true;
@@ -447,6 +452,64 @@ const server = http.createServer(async (req, res) => {
       sendJson(res, 200, { ok: true, state: nextState });
     } catch (err) {
       sendJson(res, 500, { error: err instanceof Error ? err.message : 'GitHub state update failed' });
+    }
+    return;
+  }
+
+  if (reqPath === '/api/sync/gist' && req.method === 'POST') {
+    try {
+      const body = await readJsonBody(req);
+      const gistId = typeof body?.gistId === 'string' ? body.gistId.trim() : '';
+      const pushOnly = Boolean(body?.pushOnly);
+      if (gistId && !/^[a-f0-9]{10,40}$/i.test(gistId)) {
+        sendJson(res, 400, { error: 'Invalid Gist ID format' });
+        return;
+      }
+
+      if (!gistId) {
+        const payload = JSON.stringify({
+          description: 'openLinear Workspace Sync',
+          public: false,
+          files: {
+            'openlinear-sync.json': { content: JSON.stringify(body?.state ?? {}, null, 2) },
+          },
+        });
+        const result = await runGh(['api', '-X', 'POST', '/gists', '--input', '-'], 20000, payload);
+        if (result.code !== 0) {
+          sendJson(res, 500, { error: result.stderr.trim() || 'Failed to create sync Gist' });
+          return;
+        }
+        const created = JSON.parse(result.stdout);
+        sendJson(res, 200, { gistId: created.id, remoteState: null });
+        return;
+      }
+
+      if (pushOnly) {
+        const payload = JSON.stringify({
+          files: {
+            'openlinear-sync.json': { content: JSON.stringify(body?.state ?? {}, null, 2) },
+          },
+        });
+        const result = await runGh(['api', '-X', 'PATCH', `/gists/${gistId}`, '--input', '-'], 20000, payload);
+        if (result.code !== 0) {
+          sendJson(res, 500, { error: result.stderr.trim() || 'Failed to update sync Gist' });
+          return;
+        }
+        sendJson(res, 200, { gistId, ok: true });
+        return;
+      }
+
+      const result = await runGh(['api', `/gists/${gistId}`]);
+      if (result.code !== 0) {
+        sendJson(res, 500, { error: result.stderr.trim() || 'Failed to fetch sync Gist' });
+        return;
+      }
+      const gist = JSON.parse(result.stdout);
+      const rawContent = gist?.files?.['openlinear-sync.json']?.content;
+      const remoteState = rawContent ? JSON.parse(rawContent) : null;
+      sendJson(res, 200, { gistId, remoteState });
+    } catch (err) {
+      sendJson(res, 500, { error: err instanceof Error ? err.message : 'Gist sync failed' });
     }
     return;
   }

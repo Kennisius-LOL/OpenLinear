@@ -29,15 +29,21 @@ import {
   CreateProjectModal,
   ImportReposModal,
   PROJECT_COLORS,
+  SyncModal,
 } from './components/Modals';
 import {
   connectLifecycleStream,
   fetchGitHubStatus,
   importGitHubIssues,
   loadState,
+  mergeStates,
+  normalizeState,
   saveState,
+  saveSyncConfig,
+  syncWithGist,
   type GitHubRepoSummary,
   type GitHubStatus,
+  type SyncConfig,
 } from './store';
 import {
   EMPTY_FILTERS,
@@ -80,6 +86,7 @@ declare global {
       saveFile: (filename: string, mimeType: string, content: string) => void;
     };
     __onUpdateStatus?: (payload: UpdateStatusPayload) => void;
+    __onAndroidBack?: () => boolean;
   }
 }
 
@@ -129,15 +136,18 @@ export function App() {
   const [showProjectModal, setShowProjectModal] = useState(false);
   const [editingProject, setEditingProject] = useState<Project | null>(null);
   const [showImportRepos, setShowImportRepos] = useState(false);
+  const [showSyncModal, setShowSyncModal] = useState(false);
   const [showPalette, setShowPalette] = useState(false);
   const [dragOverCol, setDragOverCol] = useState<IssueStatus | null>(null);
   const [syncingGh, setSyncingGh] = useState(false);
+  const [syncingGist, setSyncingGist] = useState(false);
   const [ghStatus, setGhStatus] = useState<GitHubStatus>({ available: false, authenticated: false });
   const [appVersion] = useState<string | null>(() => window.AndroidUpdater?.getAppVersion() ?? null);
   const [updateInfo, setUpdateInfo] = useState<UpdateStatusPayload | null>(null);
   const [toast, setToast] = useState<string | null>(null);
 
   const searchInputRef = useRef<HTMLInputElement>(null);
+  const importInputRef = useRef<HTMLInputElement>(null);
   const toastTimerRef = useRef<number | null>(null);
 
   const notify = useCallback((msg: string) => {
@@ -181,6 +191,75 @@ export function App() {
       if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
     };
   }, [notify, appVersion]);
+
+  useEffect(() => {
+    window.__onAndroidBack = () => {
+      if (showCreateIssue || showProjectModal || showImportRepos || showSyncModal || showPalette) {
+        setShowCreateIssue(false);
+        setShowProjectModal(false);
+        setEditingProject(null);
+        setShowImportRepos(false);
+        setShowSyncModal(false);
+        setShowPalette(false);
+        return true;
+      }
+      if (activeIssueId) {
+        setActiveIssueId(null);
+        return true;
+      }
+      if (scope !== 'all') {
+        setScope('all');
+        return true;
+      }
+      return false;
+    };
+    return () => {
+      delete window.__onAndroidBack;
+    };
+  }, [
+    showCreateIssue,
+    showProjectModal,
+    showImportRepos,
+    showSyncModal,
+    showPalette,
+    activeIssueId,
+    scope,
+  ]);
+
+  const handleImportFileChange = useCallback(
+    async (e: React.ChangeEvent<HTMLInputElement>) => {
+      const file = e.target.files?.[0];
+      e.target.value = '';
+      if (!file) return;
+      try {
+        const text = await file.text();
+        const parsed = normalizeState(JSON.parse(text) as Partial<AppState>);
+        setState((prev) => mergeStates(prev, parsed));
+        setShowSyncModal(false);
+        notify(`Imported & merged ${parsed.issues.length} issue(s)`);
+      } catch (err) {
+        notify(err instanceof Error ? err.message : 'Invalid JSON backup file');
+      }
+    },
+    [notify]
+  );
+
+  const handleSyncGist = useCallback(
+    async (cfg: SyncConfig) => {
+      setSyncingGist(true);
+      try {
+        const { merged, gistId } = await syncWithGist(state, cfg, !appVersion);
+        saveSyncConfig({ ...cfg, gistId });
+        setState(merged);
+        notify(`Synced with Gist ${gistId.slice(0, 8)}...`);
+      } catch (err) {
+        notify(err instanceof Error ? err.message : 'Gist sync failed');
+      } finally {
+        setSyncingGist(false);
+      }
+    },
+    [state, appVersion, notify]
+  );
 
   useEffect(() => {
     if (!loaded) return;
@@ -1079,10 +1158,10 @@ export function App() {
                   type="button"
                   className="btn btn-xs"
                   style={{ flex: 1, justifyContent: 'center' }}
-                  onClick={handleExportJson}
+                  onClick={() => setShowSyncModal(true)}
                 >
                   <Download size={11} />
-                  <span>Backup</span>
+                  <span>Sync</span>
                 </button>
               </div>
             </div>
@@ -1335,6 +1414,46 @@ export function App() {
                   </button>
                 </div>
               </header>
+
+              <div className="mobile-project-strip" aria-label="Projects and Views">
+                <button
+                  type="button"
+                  className={`mobile-project-pill ${scope === 'all' ? 'active' : ''}`}
+                  onClick={() => setScope('all')}
+                >
+                  All
+                </button>
+                {state.projects.map((proj) => (
+                  <button
+                    key={`mob-${proj.id}`}
+                    type="button"
+                    className={`mobile-project-pill ${scope === proj.id ? 'active' : ''}`}
+                    onClick={() => setScope(proj.id)}
+                  >
+                    <span
+                      style={{
+                        width: 7,
+                        height: 7,
+                        borderRadius: '50%',
+                        background: proj.color,
+                        flexShrink: 0,
+                      }}
+                    />
+                    <span>{proj.name}</span>
+                  </button>
+                ))}
+                {state.savedViews.map((view) => (
+                  <button
+                    key={`mob-v-${view.id}`}
+                    type="button"
+                    className="mobile-project-pill"
+                    onClick={() => applySavedView(view)}
+                  >
+                    <Bookmark size={11} color="#C3C0FF" />
+                    <span>{view.name}</span>
+                  </button>
+                ))}
+              </div>
 
               {viewMode === 'list' && (
                 <section className="hero-grid" aria-label="Cycle telemetry and active focus">
@@ -1699,6 +1818,17 @@ export function App() {
         />
       )}
 
+      {showSyncModal && (
+        <SyncModal
+          useDesktopServer={!appVersion}
+          syncing={syncingGist}
+          onClose={() => setShowSyncModal(false)}
+          onSyncGist={handleSyncGist}
+          onImportJson={() => importInputRef.current?.click()}
+          onExportJson={handleExportJson}
+        />
+      )}
+
       {showPalette && (
         <CommandPalette
           issues={state.issues}
@@ -1717,6 +1847,7 @@ export function App() {
             setActiveIssueId(null);
           }}
           onOpenImportRepos={() => setShowImportRepos(true)}
+          onOpenSync={() => setShowSyncModal(true)}
           onExportJson={handleExportJson}
           onSelectScope={(nextScope) => {
             setScope(nextScope);
@@ -1730,6 +1861,14 @@ export function App() {
           onCopyBranch={(issue) => handleCopyBranch(issue, false)}
         />
       )}
+
+      <input
+        ref={importInputRef}
+        type="file"
+        accept=".json,application/json"
+        style={{ display: 'none' }}
+        onChange={handleImportFileChange}
+      />
 
       {toast && <div className="toast-banner">{toast}</div>}
 

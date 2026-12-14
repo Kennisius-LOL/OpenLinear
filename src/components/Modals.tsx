@@ -7,10 +7,18 @@ import {
   IterationCcw,
   LayoutGrid,
   Plus,
+  RefreshCw,
   Search,
+  Upload,
   X,
 } from 'lucide-react';
-import { fetchGitHubRepos, type GitHubRepoSummary } from '../store';
+import {
+  fetchGitHubRepos,
+  readSyncConfig,
+  saveSyncConfig,
+  type GitHubRepoSummary,
+  type SyncConfig,
+} from '../store';
 import type {
   Cycle,
   Issue,
@@ -459,6 +467,93 @@ export function ImportReposModal({
   );
 }
 
+export function SyncModal({
+  useDesktopServer,
+  syncing,
+  onClose,
+  onSyncGist,
+  onImportJson,
+  onExportJson,
+}: {
+  useDesktopServer: boolean;
+  syncing: boolean;
+  onClose: () => void;
+  onSyncGist: (cfg: SyncConfig) => void;
+  onImportJson: () => void;
+  onExportJson: () => void;
+}) {
+  const initial = readSyncConfig();
+  const [gistId, setGistId] = useState(initial.gistId);
+  const [token, setToken] = useState(initial.token ?? '');
+
+  function submit(e: React.FormEvent) {
+    e.preventDefault();
+    const cfg: SyncConfig = { gistId: gistId.trim(), token: token.trim() };
+    saveSyncConfig(cfg);
+    onSyncGist(cfg);
+  }
+
+  return (
+    <div className="modal-backdrop" onClick={onClose}>
+      <form className="modal" onClick={(e) => e.stopPropagation()} onSubmit={submit}>
+        <div className="modal-header">
+          <span style={{ fontWeight: 600 }}>Sync &amp; Backup</span>
+          <button type="button" onClick={onClose}>
+            <X size={15} />
+          </button>
+        </div>
+        <div className="modal-body">
+          <div style={{ display: 'flex', gap: 8 }}>
+            <button type="button" className="btn" style={{ flex: 1, justifyContent: 'center' }} onClick={onImportJson}>
+              <Upload size={14} />
+              <span>Import JSON</span>
+            </button>
+            <button type="button" className="btn" style={{ flex: 1, justifyContent: 'center' }} onClick={onExportJson}>
+              <Download size={14} />
+              <span>Export JSON</span>
+            </button>
+          </div>
+
+          <div className="prop-group" style={{ marginTop: 4 }}>
+            <label className="prop-label">Secret GitHub Gist ID (leave empty on PC to create)</label>
+            <input
+              className="input"
+              placeholder="e.g. a1b2c3d4e5f6..."
+              value={gistId}
+              onChange={(e) => setGistId(e.target.value)}
+            />
+          </div>
+
+          {!useDesktopServer && (
+            <div className="prop-group">
+              <label className="prop-label">GitHub PAT (gist scope · stored locally only)</label>
+              <input
+                type="password"
+                className="input"
+                placeholder="ghp_..."
+                value={token}
+                onChange={(e) => setToken(e.target.value)}
+              />
+            </div>
+          )}
+        </div>
+        <div className="modal-footer">
+          <span className="prop-muted">Merges newer issues by timestamp</span>
+          <div style={{ display: 'flex', gap: 8 }}>
+            <button type="button" className="btn" onClick={onClose}>
+              Close
+            </button>
+            <button type="submit" className="btn btn-primary" disabled={syncing}>
+              <RefreshCw size={13} className={syncing ? 'spin' : ''} />
+              <span>{syncing ? 'Syncing...' : 'Sync Gist'}</span>
+            </button>
+          </div>
+        </div>
+      </form>
+    </div>
+  );
+}
+
 export function CommandPalette({
   issues,
   projects,
@@ -470,6 +565,7 @@ export function CommandPalette({
   onToggleFilters,
   onOpenCycles,
   onOpenImportRepos,
+  onOpenSync,
   onExportJson,
   onSelectScope,
   onSelectSavedView,
@@ -486,6 +582,7 @@ export function CommandPalette({
   onToggleFilters: () => void;
   onOpenCycles: () => void;
   onOpenImportRepos?: () => void;
+  onOpenSync?: () => void;
   onExportJson?: () => void;
   onSelectScope: (scope: string) => void;
   onSelectSavedView: (view: SavedView) => void;
@@ -592,6 +689,22 @@ export function CommandPalette({
                 <span>Import GitHub Repositories</span>
               </span>
               <span className="prop-muted">GitHub</span>
+            </button>
+          )}
+
+          {onOpenSync && (
+            <button
+              className="palette-item"
+              onClick={() => {
+                onClose();
+                onOpenSync();
+              }}
+            >
+              <span style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                <RefreshCw size={13} />
+                <span>Sync &amp; Backup (Gist / JSON)</span>
+              </span>
+              <span className="prop-muted">Sync</span>
             </button>
           )}
 

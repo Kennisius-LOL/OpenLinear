@@ -260,6 +260,149 @@ export async function setGitHubIssueState(payload: {
   return (await res.json()) as { ok: boolean; state: 'open' | 'closed' };
 }
 
+export function mergeStates(local: AppState, remote: AppState): AppState {
+  const projectMap = new Map<string, Project>();
+  for (const p of remote.projects) projectMap.set(p.id, p);
+  for (const p of local.projects) {
+    const existing = projectMap.get(p.id);
+    projectMap.set(p.id, existing && !p.githubRepo && existing.githubRepo ? { ...p, githubRepo: existing.githubRepo } : p);
+  }
+
+  const cycleMap = new Map<string, Cycle>();
+  for (const c of remote.cycles) cycleMap.set(c.id, c);
+  for (const c of local.cycles) cycleMap.set(c.id, c);
+
+  const viewMap = new Map<string, SavedView>();
+  for (const v of remote.savedViews) viewMap.set(v.id, v);
+  for (const v of local.savedViews) viewMap.set(v.id, v);
+
+  const issueMap = new Map<string, Issue>();
+  for (const i of remote.issues) issueMap.set(i.id, i);
+  for (const i of local.issues) {
+    const existing = issueMap.get(i.id);
+    if (!existing) {
+      issueMap.set(i.id, i);
+      continue;
+    }
+    const localTs = Date.parse(i.updatedAt) || 0;
+    const remoteTs = Date.parse(existing.updatedAt) || 0;
+    issueMap.set(i.id, remoteTs > localTs ? existing : i);
+  }
+
+  return {
+    projects: Array.from(projectMap.values()),
+    cycles: Array.from(cycleMap.values()),
+    savedViews: Array.from(viewMap.values()),
+    issues: Array.from(issueMap.values()),
+  };
+}
+
+const SYNC_CFG_KEY = 'openlinear_sync_cfg';
+
+export interface SyncConfig {
+  gistId: string;
+  token?: string;
+}
+
+export function readSyncConfig(): SyncConfig {
+  try {
+    const raw = localStorage.getItem(SYNC_CFG_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw) as Partial<SyncConfig>;
+      return {
+        gistId: typeof parsed.gistId === 'string' ? parsed.gistId : '',
+        token: typeof parsed.token === 'string' ? parsed.token : '',
+      };
+    }
+  } catch {
+    // Ignore parse errors
+  }
+  return { gistId: '', token: '' };
+}
+
+export function saveSyncConfig(cfg: SyncConfig): void {
+  localStorage.setItem(SYNC_CFG_KEY, JSON.stringify(cfg));
+}
+
+export async function syncWithGist(
+  localState: AppState,
+  cfg: SyncConfig,
+  useDesktopServer: boolean
+): Promise<{ merged: AppState; gistId: string }> {
+  const gistId = cfg.gistId.trim();
+
+  if (useDesktopServer) {
+    const res = await fetch('/api/sync/gist', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ gistId, state: localState }),
+    });
+    const data = (await res.json()) as { gistId?: string; remoteState?: Partial<AppState> | null; error?: string };
+    if (!res.ok || !data.gistId) {
+      throw new Error(data.error || 'Gist sync failed');
+    }
+    if (!data.remoteState) {
+      return { merged: localState, gistId: data.gistId };
+    }
+    const merged = mergeStates(localState, normalizeState(data.remoteState));
+    const pushRes = await fetch('/api/sync/gist', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ gistId: data.gistId, state: merged, pushOnly: true }),
+    });
+    if (!pushRes.ok) {
+      const pushErr = await pushRes.json().catch(() => ({}));
+      throw new Error((pushErr as { error?: string }).error || 'Failed to push merged state to Gist');
+    }
+    return { merged, gistId: data.gistId };
+  }
+
+  const token = (cfg.token || '').trim();
+  if (!token) {
+    throw new Error('GitHub PAT (with gist scope) is required on mobile');
+  }
+  const headers = {
+    Accept: 'application/vnd.github+json',
+    Authorization: `Bearer ${token}`,
+    'Content-Type': 'application/json',
+  };
+
+  if (!gistId) {
+    const createRes = await fetch('https://api.github.com/gists', {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        description: 'openLinear Workspace Sync',
+        public: false,
+        files: { 'openlinear-sync.json': { content: JSON.stringify(localState, null, 2) } },
+      }),
+    });
+    if (!createRes.ok) throw new Error(`GitHub Gist create failed (${createRes.status})`);
+    const created = (await createRes.json()) as { id: string };
+    return { merged: localState, gistId: created.id };
+  }
+
+  const getRes = await fetch(`https://api.github.com/gists/${gistId}`, { headers });
+  if (!getRes.ok) throw new Error(`GitHub Gist fetch failed (${getRes.status})`);
+  const gist = (await getRes.json()) as {
+    files?: Record<string, { content?: string }>;
+  };
+  const rawContent = gist.files?.['openlinear-sync.json']?.content;
+  const merged = rawContent
+    ? mergeStates(localState, normalizeState(JSON.parse(rawContent) as Partial<AppState>))
+    : localState;
+
+  const patchRes = await fetch(`https://api.github.com/gists/${gistId}`, {
+    method: 'PATCH',
+    headers,
+    body: JSON.stringify({
+      files: { 'openlinear-sync.json': { content: JSON.stringify(merged, null, 2) } },
+    }),
+  });
+  if (!patchRes.ok) throw new Error(`GitHub Gist update failed (${patchRes.status})`);
+  return { merged, gistId };
+}
+
 export function connectLifecycleStream(): () => void {
   let source: EventSource | null = null;
   try {

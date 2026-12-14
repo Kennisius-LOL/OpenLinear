@@ -77,6 +77,12 @@ async function main() {
 
   console.log('5/5 Creating OpenLinear.exe...');
   await fs.copyFile(process.execPath, OUT_EXE);
+
+  // Patch native .ico BEFORE postject so SEA blob resources are not corrupted
+  const icoPath = path.join(__dirname, 'public', 'logo.ico');
+  const { rcedit } = await import('rcedit');
+  await rcedit(OUT_EXE, { icon: icoPath });
+
   execSync(
     `npx --yes postject "${OUT_EXE}" NODE_SEA_BLOB "${blobPath}" --sentinel-fuse NODE_SEA_FUSE_fce680ab2cc467b6e072b8b5df1996b2`,
     { cwd: __dirname, stdio: 'inherit' }

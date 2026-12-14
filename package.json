@@ -24,6 +24,7 @@
     "esbuild": "^0.28.2",
     "oxlint": "^1.94.0",
     "postject": "^1.0.0-alpha.6",
+    "rcedit": "^5.0.2",
     "typescript": "~7.0.2",
     "vite": "^8.4.0"
   }
